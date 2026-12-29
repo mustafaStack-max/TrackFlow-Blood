@@ -1,0 +1,212 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// الحسابات: CRUD كامل + صفحة البطاقات — مطابقة لـ AccountController.
+// Accounts CRUD + cards page, mirroring AccountController.
+// ─────────────────────────────────────────────────────────────────────────────
+
+@derive(sql.Row)
+pub struct AccountRow {
+    pub id: i64,
+    pub uuid: str,
+    pub name: str,
+    pub type: str,
+    pub balance_cents: i64,
+    pub currency: str,
+    pub color_hex: str,
+    pub is_active: i64,
+}
+
+pub fn account_by_uuid(user_id: i64, uuid: str) -> Option<AccountRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_opt<AccountRow>("SELECT id, uuid, name, type, balance_cents, currency, color_hex, is_active FROM accounts WHERE uuid = ? AND user_id = ? AND deleted_at IS NULL", [sql.text(uuid), sql.int(user_id)])?
+}
+
+pub fn accounts_of(user_id: i64) -> std.Vec<AccountRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_as<AccountRow>("SELECT id, uuid, name, type, balance_cents, currency, color_hex, is_active FROM accounts WHERE user_id = ? AND deleted_at IS NULL ORDER BY is_active DESC, id", [sql.int(user_id)])?
+}
+
+/// صفحة الحسابات.
+pub fn page_accounts(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let rows: std.Vec<AccountRow> = accounts_of(user.id)?
+    let stats: NavStats = nav_stats(user.id)?
+    let total: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(balance_cents), 0) FROM accounts WHERE user_id = ? AND deleted_at IS NULL", [sql.int(user.id)])?
+    let active_count: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM accounts WHERE user_id = ? AND is_active = 1 AND deleted_at IS NULL", [sql.int(user.id)])?
+    let (flash, flash_type): (str, str) = flash_of(ctx)
+    let content: str = build_accounts_page(rows, total, active_count, csrf)
+    let page: str = app_shell("/accounts", "الحسابات", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)
+    html_response(200, page)
+}
+
+fn build_accounts_page(rows: std.Vec<AccountRow>, total_cents: i64, active_count: i64, csrf: str) -> str {
+    let total_txt: str = fmt_mad(total_cents)
+    let plus_ic: str = icon("plus")
+    let s: str = page_head("الحسابات", "جميع حساباتك وأرصدتها الحالية", "<button class=\"btn btn-primary\" data-open=\"accModal\">$plus_ic حساب جديد</button>")
+    s.push("<div class=\"grid g3\" style=\"margin-bottom:20px\">\n<div class=\"card\"><div class=\"kpi-lbl\">إجمالي الأرصدة</div><div class=\"kpi-val amount priv\">$total_txt</div><div class=\"kpi-lbl\">د.م.</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">حسابات نشطة</div><div class=\"kpi-val\">$active_count</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">إجمالي الحسابات</div><div class=\"kpi-val\">${rows.len()}</div></div>\n</div>\n")
+    if rows.len() == 0 {
+        let emp: str = empty_state("🏦", "لا حسابات بعد — أضف أول حساب لتبدأ التتبع")
+        s.push("<div class=\"card\">$emp</div>")
+    } else {
+        s.push("<div class=\"grid g3\">\n")
+        for i in 0..rows.len() {
+            let r: AccountRow = rows.get(i) ?? AccountRow {
+                id: 0, uuid: "", name: "", type: "cash", balance_cents: 0, currency: "MAD", color_hex: "#00e676", is_active: 1,
+            }
+            let balance_txt: str = fmt_mad(r.balance_cents)
+            let balance_cls: str = if r.balance_cents < 0 { "kpi-val amount neg priv" } else { "kpi-val amount pos priv" }
+            let type_lbl: str = account_type_label(r.type)
+            let type_ic: str = icon(account_type_icon(r.type))
+            let gear_ic: str = icon("gear")
+            let active_pill: str = if r.is_active == 1 { "" } else { "<span class=\"pill gray\">موقوف</span>" }
+            let modal: str = account_edit_modal(r.clone(), csrf)
+            s.push("<div class=\"card\">\n<div class=\"card-h\"><div class=\"card-t\">$type_ic ${esc(r.name)} $active_pill</div><div style=\"display:flex;gap:6px\"><button class=\"icon-btn\" data-open=\"accEdit$(r.id)\" title=\"تعديل\">$gear_ic</button></div></div>\n<div class=\"$balance_cls\">$balance_txt</div>\n<div class=\"kpi-lbl\">$type_lbl · ${r.currency}</div>\n<form method=\"POST\" action=\"/accounts/${r.uuid}/delete\" data-confirm=\"حذف الحساب؟ ستبقى معاملاته لكنه يُستثنى من الإحصائيات.\" style=\"margin-top:10px\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-danger btn-sm\" type=\"submit\">حذف</button></form>\n</div>\n$modal\n")
+        }
+        s.push("</div>")
+    }
+    let create_modal: str = account_create_modal()
+    s.push(create_modal)
+    s
+}
+
+/// حقول نموذج الحساب المشتركة (للإنشاء والتعديل).
+fn account_fields(a: Option<AccountRow>) -> str {
+    let (name, atype, color, balance): (str, str, str, str) = match a {
+        .Some(r) => (esc(r.name), r.type.clone(), r.color_hex.clone(), fmt_mad(r.balance_cents))
+        .None => ("", "cash", "#00e676", "")
+    }
+    let types: std.Vec<str> = ["cash", "bank", "card", "savings", "other"]
+    let opts: str = ""
+    for i in 0..types.len() {
+        let t: str = types.get(i) ?? "cash"
+        let lbl: str = account_type_label(t)
+        let mark: str = if t == atype { " selected" } else { "" }
+        opts.push("<option value=\"$t\"$mark>$lbl</option>")
+    }
+    let checked: str = match a {
+        .Some(r) => if r.is_active == 1 { " checked" } else { "" }
+        .None => " checked"
+    }
+    "<div class=\"form-grid\">\n<div class=\"field\"><label>// اسم الحساب</label><input name=\"name\" value=\"$name\" placeholder=\"مثال: المحفظة اليومية\" required></div>\n<div class=\"field\"><label>// النوع</label><select name=\"type\">$opts</select></div>\n<div class=\"field\"><label>// الرصيد الابتدائي</label><input name=\"balance\" value=\"$balance\" placeholder=\"0.00\" inputmode=\"decimal\"></div>\n<div class=\"field\"><label>// اللون</label><input type=\"color\" name=\"color\" value=\"$color\" style=\"height:44px;padding:4px\"></div>\n</div>\n<div class=\"field\"><label>// نشط؟</label><label style=\"display:flex;gap:9px;align-items:center;font-size:.9rem;color:var(--t2)\"><input type=\"checkbox\" name=\"active\" style=\"width:18px;height:18px\"$checked> تضمينه في الإحصائيات</label></div>"
+}
+
+fn account_create_modal() -> str {
+    let fields: str = account_fields(.None)
+    "<div class=\"overlay\" id=\"accModal\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>حساب جديد</h3><button class=\"x-btn\" onclick=\"tfClose('accModal')\">✕</button></div>\n<form method=\"POST\" action=\"/accounts\">$fields<button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">إضافة الحساب</button></form></div></div>"
+}
+
+fn account_edit_modal(move r: AccountRow, csrf: str) -> str {
+    let fields: str = account_fields(.Some(r.clone()))
+    "<div class=\"overlay\" id=\"accEdit$(r.id)\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>تعديل الحساب</h3><button class=\"x-btn\" onclick=\"tfClose('accEdit$(r.id)')\">✕</button></div>\n<form method=\"POST\" action=\"/accounts/${r.uuid}/update\">$fields<input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">حفظ التعديلات</button></form></div></div>"
+}
+
+/// إنشاء حساب (الاسم فريد لكل مستخدم كما في الأصل).
+pub fn handle_account_store(req: http.Request, ctx: Ctx) -> http.Response
+    needs { sql.Db, std.sys.Clock, std.sys.Random }
+    fails { sql.Error, std.os.Errno }
+{
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let pairs: std.Vec<(str, str)> = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+    let name: str = form_str(pairs, "name")
+    let atype: str = form_str(pairs, "type")
+    let color: str = form_str(pairs, "color")
+    let balance: i64 = form_cents(pairs, "balance") ?? 0
+    if name.len() == 0 || name.len() > 40 {
+        return back_with_err(ctx, "/accounts", "اسم الحساب مطلوب (40 حرفاً كحد أقصى)")?
+    }
+    let types: std.Vec<str> = ["cash", "bank", "card", "savings", "other"].to_vec()
+    if !types.contains(atype) {
+        return back_with_err(ctx, "/accounts", "نوع الحساب غير صالح")?
+    }
+    let dup: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM accounts WHERE user_id = ? AND name = ? AND deleted_at IS NULL", [sql.int(user.id), sql.text(name)])?
+    if dup > 0 {
+        return back_with_err(ctx, "/accounts", "اسم الحساب مستخدم مسبقاً لديك")?
+    }
+    let stamp: str = now_stamp()
+    let _ = sql.exec(
+        "INSERT INTO accounts(uuid, user_id, name, type, balance_cents, currency, color_hex, is_active, created_at, updated_at) VALUES(?, ?, ?, ?, ?, 'MAD', ?, 1, ?, ?)",
+        [sql.text(uuid_v4()?), sql.int(user.id), sql.text(name), sql.text(atype), sql.int(balance), sql.text(color), sql.text(stamp), sql.text(stamp)],
+    )?
+    back_with_ok(ctx, "/accounts", "تم إنشاء الحساب بنجاح")?
+}
+
+/// تحديث حساب.
+pub fn handle_account_update(req: http.Request, ctx: Ctx) -> http.Response
+    needs { sql.Db, std.sys.Clock }
+    fails { sql.Error }
+{
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let .Some(uuid) = req.param(0u64) else {
+        return redirect("/accounts")
+    }
+    let pairs: std.Vec<(str, str)> = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+    let name: str = form_str(pairs, "name")
+    let atype: str = form_str(pairs, "type")
+    let color: str = form_str(pairs, "color")
+    let balance: i64 = form_cents(pairs, "balance") ?? 0
+    let is_active: i64 = if form_bool(pairs, "active") { 1 } else { 0 }
+    let .Some(acc) = account_by_uuid(user.id, uuid)? else {
+        return back_with_err(ctx, "/accounts", "الحساب غير موجود")?
+    }
+    if name.len() == 0 {
+        return back_with_err(ctx, "/accounts", "اسم الحساب مطلوب")?
+    }
+    let dup: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM accounts WHERE user_id = ? AND name = ? AND id != ? AND deleted_at IS NULL", [sql.int(user.id), sql.text(name), sql.int(acc.id)])?
+    if dup > 0 {
+        return back_with_err(ctx, "/accounts", "اسم الحساب مستخدم مسبقاً لديك")?
+    }
+    let stamp: str = now_stamp()
+    let _ = sql.exec(
+        "UPDATE accounts SET name = ?, type = ?, balance_cents = ?, color_hex = ?, is_active = ?, updated_at = ? WHERE id = ?",
+        [sql.text(name), sql.text(atype), sql.int(balance), sql.text(color), sql.int(is_active), sql.text(stamp), sql.int(acc.id)],
+    )?
+    back_with_ok(ctx, "/accounts", "تم تحديث الحساب")?
+}
+
+/// حذف حساب (حذف ناعم كما في الأصل).
+pub fn handle_account_destroy(req: http.Request, ctx: Ctx) -> http.Response
+    needs { sql.Db, std.sys.Clock }
+    fails { sql.Error }
+{
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let .Some(uuid) = req.param(0u64) else {
+        return redirect("/accounts")
+    }
+    let .Some(acc) = account_by_uuid(user.id, uuid)? else {
+        return back_with_err(ctx, "/accounts", "الحساب غير موجود")?
+    }
+    let stamp: str = now_stamp()
+    let _ = sql.exec("UPDATE accounts SET deleted_at = ?, updated_at = ? WHERE id = ?", [sql.text(stamp), sql.text(stamp), sql.int(acc.id)])?
+    back_with_ok(ctx, "/accounts", "تم حذف الحساب")?
+}
+
+/// مساعدات وميض عامة.
+pub fn back_with_ok(ctx: Ctx, url: str, msg: str) -> http.Response needs { sql.Db } fails { sql.Error } {
+    match ctx.session {
+        .Some(s) => set_flash(s.id, "ok", msg)?
+        .None => ()
+    }
+    redirect(url)
+}
+
+pub fn back_with_err(ctx: Ctx, url: str, msg: str) -> http.Response needs { sql.Db } fails { sql.Error } {
+    match ctx.session {
+        .Some(s) => set_flash(s.id, "err", msg)?
+        .None => ()
+    }
+    redirect(url)
+}
+
+pub fn flash_of(ctx: Ctx) -> (str, str) {
+    match ctx.session {
+        .Some(s) => (s.flash.clone(), s.flash_type.clone())
+        .None => ("", "")
+    }
+}

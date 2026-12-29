@@ -1,0 +1,239 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// التحويلات: بين حسابين مع رسوم، حركة أرصدة ذرّية — مطابقة لـ TransferService.
+// Transfers between accounts with fee, atomic balance moves.
+// ─────────────────────────────────────────────────────────────────────────────
+
+@derive(sql.Row)
+pub struct TransferRow {
+    pub id: i64,
+    pub uuid: str,
+    pub from_account_id: i64,
+    pub to_account_id: i64,
+    pub amount_cents: i64,
+    pub fee_cents: i64,
+    pub description: str,
+    pub transfer_date: str,
+    pub from_name: str,
+    pub to_name: str,
+}
+
+pub fn transfers_of(user_id: i64, limit: i64) -> std.Vec<TransferRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_as<TransferRow>(
+        "SELECT t.id, t.uuid, t.from_account_id, t.to_account_id, t.amount_cents, t.fee_cents, COALESCE(t.description, '') AS description, t.transfer_date, fa.name AS from_name, ta.name AS to_name FROM transfers t JOIN accounts fa ON t.from_account_id = fa.id JOIN accounts ta ON t.to_account_id = ta.id WHERE t.user_id = ? AND t.deleted_at IS NULL ORDER BY t.transfer_date DESC, t.id DESC LIMIT ?",
+        [sql.int(user_id), sql.int(limit)],
+    )?
+}
+
+pub fn page_transfers(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let rows: std.Vec<TransferRow> = transfers_of(user.id, 50)?
+    let accs: std.Vec<AccountRow> = accounts_of(user.id)?
+    let stats: NavStats = nav_stats(user.id)?
+    let total_amount: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(amount_cents), 0) FROM transfers WHERE user_id = ? AND deleted_at IS NULL", [sql.int(user.id)])?
+    let total_fees: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(fee_cents), 0) FROM transfers WHERE user_id = ? AND deleted_at IS NULL", [sql.int(user.id)])?
+    let count: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM transfers WHERE user_id = ? AND deleted_at IS NULL", [sql.int(user.id)])?
+    let (flash, flash_type): (str, str) = flash_of(ctx)
+    let content: str = build_transfers_page(rows, accs, total_amount, total_fees, count, csrf)?
+    let page: str = app_shell("/transfers", "التحويلات", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)
+    html_response(200, page)
+}
+
+fn build_transfers_page(rows: std.Vec<TransferRow>, accs: std.Vec<AccountRow>, total_amount: i64, total_fees: i64, count: i64, csrf: str) -> str needs { sql.Db } fails { sql.Error } {
+    let total_txt: str = fmt_mad(total_amount)
+    let fees_txt: str = fmt_mad(total_fees)
+    let plus_ic: str = icon("plus")
+    let swap_ic: str = icon("swap")
+    let s: str = page_head("التحويلات", "تحويلاتك بين الحسابات — معزولة عن الإحصائيات", "<button class=\"btn btn-primary\" data-open=\"trModal\">$plus_ic تحويل جديد</button>")
+    s.push("<div class=\"grid g3\" style=\"margin-bottom:20px\">\n<div class=\"card\"><div class=\"kpi-lbl\">إجمالي المحوّل</div><div class=\"kpi-val amount priv\">$total_txt</div><div class=\"kpi-lbl\">د.م.</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">إجمالي الرسوم</div><div class=\"kpi-val amount neg priv\">$fees_txt</div><div class=\"kpi-lbl\">د.م.</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">عدد التحويلات</div><div class=\"kpi-val\">$count</div></div>\n</div>\n")
+    if rows.len() == 0 {
+        let emp: str = empty_state("🔄", "لا تحويلات بعد — حوّل بين حساباتك بسهولة")
+        s.push("<div class=\"card\">$emp</div>")
+    } else {
+        let gear_ic: str = icon("gear")
+        s.push("<div class=\"card\" style=\"padding:0\"><div style=\"overflow-x:auto\"><table class=\"tbl\"><thead><tr><th>من</th><th>إلى</th><th>الوصف</th><th>التاريخ</th><th>المبلغ</th><th>الرسوم</th><th></th></tr></thead><tbody>\n")
+        for i in 0..rows.len() {
+            let r: TransferRow = rows.get(i) ?? TransferRow {
+                id: 0, uuid: "", from_account_id: 0, to_account_id: 0, amount_cents: 0, fee_cents: 0, description: "", transfer_date: "", from_name: "", to_name: "",
+            }
+            let amount_txt: str = fmt_mad(r.amount_cents)
+            let fee_txt: str = if r.fee_cents > 0 { fmt_mad(r.fee_cents) } else { "—" }
+            let from_name: str = esc(r.from_name)
+            let to_name: str = esc(r.to_name)
+            let tr_desc: str = esc(r.description)
+            let tr_date: str = r.transfer_date
+            let rid: str = "$(r.id)"
+            s.push("<tr><td>$from_name</td><td>$to_name</td><td>$tr_desc</td><td class=\"mono\" style=\"color:var(--t3)\">$tr_date</td><td class=\"amount priv\">$amount_txt</td><td class=\"amount neg priv\">$fee_txt</td><td><button class=\"icon-btn\" data-open=\"trEdit$rid\" title=\"تعديل\">$gear_ic</button></td></tr>\n")
+            let modal: str = transfer_edit_modal(r.clone(), accs, csrf)
+            s.push(modal)
+        }
+        s.push("</tbody></table></div></div>\n")
+    }
+    let _ = swap_ic
+    let create_modal: str = transfer_form_modal("trModal", "تحويل جديد", "/transfers", .None, accs, csrf)
+    s.push(create_modal)
+    s
+}
+
+fn transfer_fields(t: Option<TransferRow>, accs: std.Vec<AccountRow>) -> str {
+    let (amount, fee, desc, date): (str, str, str, str) = match t {
+        .Some(r) => (fmt_mad(r.amount_cents), if r.fee_cents > 0 { fmt_mad(r.fee_cents) } else { "" }, esc(r.description), r.transfer_date.clone())
+        .None => ("", "", "", "")
+    }
+    let acc_opts: str = "<option value=\"\">— اختر حساباً —</option>"
+    let _ = acc_opts
+    let from_sel: str = "<option value=\"\">— من —</option>"
+    for i in 0..accs.len() {
+        let a: AccountRow = accs.get(i) ?? AccountRow {
+            id: 0, uuid: "", name: "", type: "cash", balance_cents: 0, currency: "MAD", color_hex: "", is_active: 1,
+        }
+        let mark: str = match t {
+            .Some(r) => if a.id == r.from_account_id { " selected" } else { "" }
+            .None => ""
+        }
+        from_sel.push("<option value=\"$(a.id)\"$mark>${esc(a.name)}</option>")
+    }
+    let to_sel: str = "<option value=\"\">— إلى —</option>"
+    for i in 0..accs.len() {
+        let a: AccountRow = accs.get(i) ?? AccountRow {
+            id: 0, uuid: "", name: "", type: "cash", balance_cents: 0, currency: "MAD", color_hex: "", is_active: 1,
+        }
+        let mark: str = match t {
+            .Some(r) => if a.id == r.to_account_id { " selected" } else { "" }
+            .None => ""
+        }
+        to_sel.push("<option value=\"$(a.id)\"$mark>${esc(a.name)}</option>")
+    }
+    "<div class=\"form-grid\">\n<div class=\"field\"><label>// من حساب</label><select name=\"from_account_id\" required>$from_sel</select></div>\n<div class=\"field\"><label>// إلى حساب</label><select name=\"to_account_id\" required>$to_sel</select></div>\n<div class=\"field\"><label>// المبلغ</label><input name=\"amount\" value=\"$amount\" placeholder=\"0.00\" inputmode=\"decimal\" required></div>\n<div class=\"field\"><label>// الرسوم</label><input name=\"fee\" value=\"$fee\" placeholder=\"0.00\" inputmode=\"decimal\"></div>\n<div class=\"field\"><label>// التاريخ</label><input type=\"date\" name=\"transfer_date\" value=\"$date\" required></div>\n<div class=\"field\"><label>// الوصف</label><input name=\"description\" value=\"$desc\" placeholder=\"مثال: تحويل راتب\"></div>\n</div>"
+}
+
+fn transfer_form_modal(modal_id: str, title: str, action: str, existing: Option<TransferRow>, accs: std.Vec<AccountRow>, csrf: str) -> str {
+    let fields: str = transfer_fields(existing, accs)
+    let csrf_input: str = if csrf.len() > 0 { "<input type=\"hidden\" name=\"_token\" value=\"$csrf\">" } else { "" }
+    "<div class=\"overlay\" id=\"$modal_id\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>$title</h3><button class=\"x-btn\" onclick=\"tfClose('$modal_id')\">✕</button></div>\n<form method=\"POST\" action=\"$action\">$fields$csrf_input<button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">حفظ التحويل</button></form></div></div>"
+}
+
+fn transfer_edit_modal(move r: TransferRow, accs: std.Vec<AccountRow>, csrf: str) -> str {
+    let rid: str = "$(r.id)"
+    let action: str = "/transfers/$rid/update"
+    transfer_form_modal("trEdit$rid", "تعديل التحويل", action, .Some(r), accs, csrf)
+}
+
+pub fn handle_transfer_store(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let pairs: std.Vec<(str, str)> = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+    let .Some(from_id) = form_i64(pairs, "from_account_id") else {
+        return back_with_err(ctx, "/transfers", "اختر الحساب المصدر")?
+    }
+    let .Some(to_id) = form_i64(pairs, "to_account_id") else {
+        return back_with_err(ctx, "/transfers", "اختر الحساب الهدف")?
+    }
+    if from_id == to_id {
+        return back_with_err(ctx, "/transfers", "لا يمكن التحويل إلى نفس الحساب")?
+    }
+    let .Some(amount) = form_cents(pairs, "amount") else {
+        return back_with_err(ctx, "/transfers", "المبلغ غير صالح")?
+    }
+    if amount <= 0 {
+        return back_with_err(ctx, "/transfers", "المبلغ يجب أن يكون أكبر من صفر")?
+    }
+    let fee: i64 = form_cents(pairs, "fee") ?? 0
+    if fee < 0 {
+        return back_with_err(ctx, "/transfers", "الرسوم لا يمكن أن تكون سالبة")?
+    }
+    let owned: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM accounts WHERE user_id = ? AND id IN (?, ?) AND deleted_at IS NULL", [sql.int(user.id), sql.int(from_id), sql.int(to_id)])?
+    if owned < 2 {
+        return back_with_err(ctx, "/transfers", "الحسابات غير موجودة")?
+    }
+    // الحركة الذرّية: من -= المبلغ + الرسوم، إلى += المبلغ (كما في الأصل)
+    let from_bal: i64 = sql.scalar<i64>("SELECT balance_cents FROM accounts WHERE id = ?", [sql.int(from_id)])?
+    if from_bal - amount - fee < 0 {
+        return back_with_err(ctx, "/transfers", "الرصيد غير كافٍ في الحساب المصدر")?
+    }
+    let _ = sql.exec("UPDATE accounts SET balance_cents = balance_cents - ? - ? WHERE id = ?", [sql.int(amount), sql.int(fee), sql.int(from_id)])?
+    let _ = sql.exec("UPDATE accounts SET balance_cents = balance_cents + ? WHERE id = ?", [sql.int(amount), sql.int(to_id)])?
+    let stamp: str = now_stamp()
+    let _ = sql.exec(
+        "INSERT INTO transfers(uuid, user_id, from_account_id, to_account_id, amount_cents, fee_cents, currency, description, transfer_date, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, 'MAD', ?, ?, ?, ?)",
+        [sql.text(uuid_v4()?), sql.int(user.id), sql.int(from_id), sql.int(to_id), sql.int(amount), sql.int(fee), sql.text(form_str(pairs, "description")), sql.text(form_str(pairs, "transfer_date")), sql.text(stamp), sql.text(stamp)],
+    )?
+    back_with_ok(ctx, "/transfers", "تم التحويل بنجاح")?
+}
+
+pub fn handle_transfer_update(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let .Some(id) = path_id(req) else {
+        return redirect("/transfers")
+    }
+    let .Some(old) = transfer_by_id(user.id, id)? else {
+        return back_with_err(ctx, "/transfers", "التحويل غير موجود")?
+    }
+    let pairs: std.Vec<(str, str)> = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+    let .Some(from_id) = form_i64(pairs, "from_account_id") else {
+        return back_with_err(ctx, "/transfers", "اختر الحساب المصدر")?
+    }
+    let .Some(to_id) = form_i64(pairs, "to_account_id") else {
+        return back_with_err(ctx, "/transfers", "اختر الحساب الهدف")?
+    }
+    if from_id == to_id {
+        return back_with_err(ctx, "/transfers", "لا يمكن التحويل إلى نفس الحساب")?
+    }
+    let .Some(amount) = form_cents(pairs, "amount") else {
+        return back_with_err(ctx, "/transfers", "المبلغ غير صالح")?
+    }
+    if amount <= 0 {
+        return back_with_err(ctx, "/transfers", "المبلغ يجب أن يكون أكبر من صفر")?
+    }
+    let fee: i64 = form_cents(pairs, "fee") ?? 0
+    // تراجع عن الحركة القديمة
+    let _ = sql.exec("UPDATE accounts SET balance_cents = balance_cents + ? + ? WHERE id = ?", [sql.int(old.amount_cents), sql.int(old.fee_cents), sql.int(old.from_account_id)])?
+    let _ = sql.exec("UPDATE accounts SET balance_cents = balance_cents - ? WHERE id = ?", [sql.int(old.amount_cents), sql.int(old.to_account_id)])?
+    // تطبيق الحركة الجديدة مع فحص الرصيد
+    let from_bal: i64 = sql.scalar<i64>("SELECT balance_cents FROM accounts WHERE id = ?", [sql.int(from_id)])?
+    if from_bal - amount - fee < 0 {
+        // استرجاع الحالة القديمة عند الفشل
+        let _ = sql.exec("UPDATE accounts SET balance_cents = balance_cents - ? - ? WHERE id = ?", [sql.int(old.amount_cents), sql.int(old.fee_cents), sql.int(old.from_account_id)])?
+        let _ = sql.exec("UPDATE accounts SET balance_cents = balance_cents + ? WHERE id = ?", [sql.int(old.amount_cents), sql.int(old.to_account_id)])?
+        return back_with_err(ctx, "/transfers", "الرصيد غير كافٍ في الحساب المصدر")?
+    }
+    let _ = sql.exec("UPDATE accounts SET balance_cents = balance_cents - ? - ? WHERE id = ?", [sql.int(amount), sql.int(fee), sql.int(from_id)])?
+    let _ = sql.exec("UPDATE accounts SET balance_cents = balance_cents + ? WHERE id = ?", [sql.int(amount), sql.int(to_id)])?
+    let stamp: str = now_stamp()
+    let _ = sql.exec(
+        "UPDATE transfers SET from_account_id = ?, to_account_id = ?, amount_cents = ?, fee_cents = ?, description = ?, transfer_date = ?, updated_at = ? WHERE id = ?",
+        [sql.int(from_id), sql.int(to_id), sql.int(amount), sql.int(fee), sql.text(form_str(pairs, "description")), sql.text(form_str(pairs, "transfer_date")), sql.text(stamp), sql.int(id)],
+    )?
+    back_with_ok(ctx, "/transfers", "تم تحديث التحويل")?
+}
+
+pub fn handle_transfer_destroy(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let .Some(id) = path_id(req) else {
+        return redirect("/transfers")
+    }
+    let .Some(old) = transfer_by_id(user.id, id)? else {
+        return back_with_err(ctx, "/transfers", "التحويل غير موجود")?
+    }
+    // تراجع كامل عن الأثر ثم حذف ناعم
+    let _ = sql.exec("UPDATE accounts SET balance_cents = balance_cents + ? + ? WHERE id = ?", [sql.int(old.amount_cents), sql.int(old.fee_cents), sql.int(old.from_account_id)])?
+    let _ = sql.exec("UPDATE accounts SET balance_cents = balance_cents - ? WHERE id = ?", [sql.int(old.amount_cents), sql.int(old.to_account_id)])?
+    let stamp: str = now_stamp()
+    let _ = sql.exec("UPDATE transfers SET deleted_at = ?, updated_at = ? WHERE id = ?", [sql.text(stamp), sql.text(stamp), sql.int(id)])?
+    back_with_ok(ctx, "/transfers", "تم حذف التحويل")?
+}
+
+fn transfer_by_id(user_id: i64, id: i64) -> Option<TransferRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_opt<TransferRow>(
+        "SELECT t.id, t.uuid, t.from_account_id, t.to_account_id, t.amount_cents, t.fee_cents, COALESCE(t.description, '') AS description, t.transfer_date, fa.name AS from_name, ta.name AS to_name FROM transfers t JOIN accounts fa ON t.from_account_id = fa.id JOIN accounts ta ON t.to_account_id = ta.id WHERE t.id = ? AND t.user_id = ? AND t.deleted_at IS NULL",
+        [sql.int(id), sql.int(user_id)],
+    )?
+}

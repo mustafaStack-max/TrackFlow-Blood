@@ -48,6 +48,13 @@ pub fn nav_stats(user_id: i64) -> NavStats needs { sql.Db } fails { sql.Error } 
 }
 
 /// يتطلب تسجيل دخول — يعيد توجيه للضيوف إلى /login.
+pub fn csrf_of(ctx: Ctx) -> str {
+    match ctx.session {
+        .Some(s) => s.csrf_token.clone()
+        .None => ""
+    }
+}
+
 fn require_login(ctx: Ctx) -> Option<http.Response> {
     match ctx.user {
         .Some(_) => .None
@@ -74,6 +81,106 @@ fn dispatch(req: http.Request, ctx: Ctx) -> http.Response
                 return r
             }
             page_dashboard(q, ctx)?
+        }
+        8u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            let csrf: str = csrf_of(ctx)
+            page_transactions(q, ctx, csrf)?
+        }
+        9u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_tx_store(req, ctx)?
+        }
+        11u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_tx_update(req, ctx)?
+        }
+        110u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_tx_destroy(req, ctx)?
+        }
+        12u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            let csrf: str = csrf_of(ctx)
+            page_transfers(q, ctx, csrf)?
+        }
+        13u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_transfer_store(req, ctx)?
+        }
+        15u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_transfer_update(req, ctx)?
+        }
+        120u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_transfer_destroy(req, ctx)?
+        }
+        16u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            let csrf: str = csrf_of(ctx)
+            page_accounts(q, ctx, csrf)?
+        }
+        17u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_account_store(req, ctx)?
+        }
+        18u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_account_update(req, ctx)?
+        }
+        130u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_account_destroy(req, ctx)?
+        }
+        20u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            let csrf: str = csrf_of(ctx)
+            page_categories(q, ctx, csrf)?
+        }
+        21u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_category_store(req, ctx)?
+        }
+        22u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_category_update(req, ctx)?
+        }
+        140u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_category_destroy(req, ctx)?
         }
         62u32 => http.Response.text(200, APP_CSS.clone()).with_content_type("text/css; charset=utf-8")
         63u32 => http.Response.text(200, APP_JS.clone()).with_content_type("application/javascript; charset=utf-8")
@@ -112,6 +219,22 @@ pub layer TrackApp: http.App
         b.add_endpoint(http.post_route("/register"), 4u32)?
         b.add_endpoint(http.post_route("/logout"), 5u32)?
         b.add_endpoint(http.get_route("/dashboard"), 10u32)?
+        b.add_endpoint(http.get_route("/transactions"), 8u32)?
+        b.add_endpoint(http.post_route("/transactions"), 9u32)?
+        b.add_endpoint(http.post_route("/transactions/{id}/update"), 11u32)?
+        b.add_endpoint(http.post_route("/transactions/{id}/delete"), 110u32)?
+        b.add_endpoint(http.get_route("/transfers"), 12u32)?
+        b.add_endpoint(http.post_route("/transfers"), 13u32)?
+        b.add_endpoint(http.post_route("/transfers/{id}/update"), 15u32)?
+        b.add_endpoint(http.post_route("/transfers/{id}/delete"), 120u32)?
+        b.add_endpoint(http.get_route("/accounts"), 16u32)?
+        b.add_endpoint(http.post_route("/accounts"), 17u32)?
+        b.add_endpoint(http.post_route("/accounts/{uuid}/update"), 18u32)?
+        b.add_endpoint(http.post_route("/accounts/{uuid}/delete"), 130u32)?
+        b.add_endpoint(http.get_route("/categories"), 20u32)?
+        b.add_endpoint(http.post_route("/categories"), 21u32)?
+        b.add_endpoint(http.post_route("/categories/{id}/update"), 22u32)?
+        b.add_endpoint(http.post_route("/categories/{id}/delete"), 140u32)?
         b.add_endpoint(http.get_route("/assets/app.css"), 62u32)?
         b.add_endpoint(http.get_route("/assets/app.js"), 63u32)?
     }

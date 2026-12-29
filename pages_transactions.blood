@@ -1,0 +1,439 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// المعاملات: CRUD بمنطق الأرصدة (مصروف/مدخول) + فلاتر + ترقيم 12/صفحة.
+// Transactions CRUD with balance side-effects, filters, 12-per-page pagination.
+// ─────────────────────────────────────────────────────────────────────────────
+
+@derive(sql.Row)
+pub struct TxRow {
+    pub id: i64,
+    pub uuid: str,
+    pub category_id: Option<i64>,
+    pub account_id: i64,
+    pub type: str,
+    pub description: str,
+    pub amount_cents: i64,
+    pub transaction_date: str,
+    pub payment_method: str,
+    pub notes: str,
+}
+
+pub fn tx_by_id(user_id: i64, id: i64) -> Option<TxRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_opt<TxRow>("SELECT id, uuid, category_id, account_id, type, COALESCE(description, '') AS description, amount_cents, transaction_date, payment_method, COALESCE(notes, '') AS notes FROM transactions WHERE id = ? AND user_id = ? AND deleted_at IS NULL", [sql.int(id), sql.int(user_id)])?
+}
+
+/// صفحة المعاملات مع الفلاتر والترقيم.
+pub fn page_transactions(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let f_type: str = q_param(q, "type")
+    let f_cat: str = q_param(q, "category")
+    let f_acc: str = q_param(q, "account")
+    let f_pay: str = q_param(q, "payment_method")
+    let f_text: str = q_param(q, "q")
+    let page: u64 = q_param_u64(q, "page")
+    let page_num: u64 = if page < 1 { 1 } else { page }
+    let cats: std.Vec<CategoryRow> = categories_of(user.id)?
+    let accs: std.Vec<AccountRow> = accounts_of(user.id)?
+    let rows: std.Vec<TxListRow> = filtered_transactions(user.id, f_type, f_cat, f_acc, f_pay, f_text, page_num, 12)?
+    let total: i64 = filtered_count(user.id, f_type, f_cat, f_acc, f_pay, f_text)?
+    let stats: NavStats = nav_stats(user.id)?
+    let (flash, flash_type): (str, str) = flash_of(ctx)
+    let content: str = build_transactions_page(rows, cats, accs, f_type, f_cat, f_acc, f_pay, f_text, page_num, total, csrf)?
+    let page_html: str = app_shell("/transactions", "المعاملات", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)
+    html_response(200, page_html)
+}
+
+/// بناء شروط الفلترة (نفس منطق TransactionController).
+fn filter_where(user_id: i64, f_type: str, f_cat: str, f_acc: str, f_pay: str, f_text: str) -> (str, std.Vec<sql.Val>) {
+    let wh: str = "t.user_id = ? AND t.deleted_at IS NULL"
+    let params: std.Vec<sql.Val> = std.Vec.new()
+    params.push(sql.int(user_id))
+    if f_type == "expense" || f_type == "income" {
+        wh.push(" AND t.type = ?")
+        params.push(sql.text(f_type))
+    }
+    if f_cat == "none" {
+        wh.push(" AND t.category_id IS NULL")
+    } else if f_cat.len() > 0 {
+        wh.push(" AND t.category_id = ?")
+        params.push(sql.text(f_cat))
+    }
+    if f_acc.len() > 0 {
+        wh.push(" AND t.account_id = ?")
+        params.push(sql.text(f_acc))
+    }
+    if f_pay.len() > 0 {
+        wh.push(" AND t.payment_method = ?")
+        params.push(sql.text(f_pay))
+    }
+    if f_text.len() > 0 {
+        wh.push(" AND (t.description LIKE ? OR t.notes LIKE ?)")
+        params.push(sql.text("%$f_text%"))
+        params.push(sql.text("%$f_text%"))
+    }
+    (wh, params)
+}
+
+pub fn filtered_transactions(user_id: i64, f_type: str, f_cat: str, f_acc: str, f_pay: str, f_text: str, page: u64, per_page: u64) -> std.Vec<TxListRow> needs { sql.Db } fails { sql.Error } {
+    let (wh, params): (str, std.Vec<sql.Val>) = filter_where(user_id, f_type, f_cat, f_acc, f_pay, f_text)
+    let offset: i64 = ((page - 1) * per_page).to_i64()
+    let query: str = "SELECT t.id AS id, t.uuid AS uuid, COALESCE(t.description, '') AS description, t.type AS type, t.amount_cents AS amount_cents, t.transaction_date AS transaction_date, t.payment_method AS payment_method, COALESCE(c.name, 'غير مصنف') AS category_name, COALESCE(c.color_hex, '#5c7269') AS category_color, a.name AS account_name FROM transactions t LEFT JOIN categories c ON t.category_id = c.id JOIN accounts a ON t.account_id = a.id WHERE "
+    query.push(wh)
+    query.push(" ORDER BY t.transaction_date DESC, t.id DESC LIMIT ? OFFSET ?")
+    params.push(sql.int(per_page.to_i64()))
+    params.push(sql.int(offset))
+    let rows: std.Vec<TxJoinRow> = sql.query_as<TxJoinRow>(query, params)?
+    let out: std.Vec<TxListRow> = std.Vec.new()
+    for i in 0..rows.len() {
+        let r: TxJoinRow = rows.get(i) ?? TxJoinRow {
+            id: 0, uuid: "", description: "", type: "expense", amount_cents: 0, transaction_date: "", payment_method: "cash", category_name: "", category_color: "", account_name: "",
+        }
+        out.push(TxListRow {
+            id: r.id,
+            uuid: r.uuid,
+            description: r.description,
+            type: r.type,
+            amount_cents: r.amount_cents,
+            transaction_date: r.transaction_date,
+            payment_method: r.payment_method,
+            category_name: r.category_name,
+            category_color: r.category_color,
+            account_name: r.account_name,
+        })
+    }
+    out
+}
+
+pub fn filtered_count(user_id: i64, f_type: str, f_cat: str, f_acc: str, f_pay: str, f_text: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    let (wh, params): (str, std.Vec<sql.Val>) = filter_where(user_id, f_type, f_cat, f_acc, f_pay, f_text)
+    let query: str = "SELECT COUNT(*) FROM transactions t WHERE "
+    query.push(wh)
+    sql.scalar<i64>(query, params)?
+}
+
+fn build_transactions_page(rows: std.Vec<TxListRow>, cats: std.Vec<CategoryRow>, accs: std.Vec<AccountRow>, f_type: str, f_cat: str, f_acc: str, f_pay: str, f_text: str, page: u64, total: i64, csrf: str) -> str needs { sql.Db } fails { sql.Error } {
+    let plus_ic: str = icon("plus")
+    let s: str = page_head("المعملات", "كل مصاريفك ومداخيلك ($total عملية)", "<button class=\"btn btn-primary\" data-open=\"txModal\">$plus_ic معاملة جديدة</button>")
+    // شريط الفلاتر (إرسال تلقائي عند التغيير)
+    let cat_sel: str = "<option value=\"\">كل التصنيفات</option><option value=\"none\""
+    if f_cat == "none" {
+        cat_sel.push(" selected")
+    }
+    cat_sel.push(">غير مصنف</option>")
+    for i in 0..cats.len() {
+        let c: CategoryRow = cats.get(i) ?? CategoryRow {
+            id: 0, name: "", icon: "", color_hex: "", is_system: 0, usage_90d: 0, last_used: "",
+        }
+        let cid: str = "$(c.id)"
+        let c_name: str = esc(c.name)
+        let mark: str = if cid == f_cat { " selected" } else { "" }
+        cat_sel.push("<option value=\"$cid\"$mark>$c_name</option>")
+    }
+    let acc_sel: str = "<option value=\"\">كل الحسابات</option>"
+    for i in 0..accs.len() {
+        let a: AccountRow = accs.get(i) ?? AccountRow {
+            id: 0, uuid: "", name: "", type: "cash", balance_cents: 0, currency: "MAD", color_hex: "", is_active: 1,
+        }
+        let mark: str = if "$(a.id)" == f_acc { " selected" } else { "" }
+        acc_sel.push("<option value=\"$(a.id)\"$mark>${esc(a.name)}</option>")
+    }
+    let t_sel: str = "<option value=\"\">النوع</option><option value=\"expense\""
+    if f_type == "expense" {
+        t_sel.push(" selected")
+    }
+    t_sel.push(">مصروف</option><option value=\"income\"")
+    if f_type == "income" {
+        t_sel.push(" selected")
+    }
+    t_sel.push(">مدخول</option>")
+    let p_sel: str = "<option value=\"\">طريقة الدفع</option><option value=\"cash\""
+    if f_pay == "cash" {
+        p_sel.push(" selected")
+    }
+    p_sel.push(">نقداً</option><option value=\"card\"")
+    if f_pay == "card" {
+        p_sel.push(" selected")
+    }
+    p_sel.push(">بطاقة</option><option value=\"transfer\"")
+    if f_pay == "transfer" {
+        p_sel.push(" selected")
+    }
+    p_sel.push(">تحويل</option><option value=\"other\"")
+    if f_pay == "other" {
+        p_sel.push(" selected")
+    }
+    p_sel.push(">أخرى</option>")
+    s.push("<div class=\"card\" style=\"margin-bottom:16px\"><form method=\"GET\" action=\"/transactions\" data-autosubmit style=\"display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end\">\n<select name=\"type\" style=\"max-width:150px\">$t_sel</select>\n<select name=\"category\" style=\"max-width:180px\">$cat_sel</select>\n<select name=\"account\" style=\"max-width:180px\">$acc_sel</select>\n<select name=\"payment_method\" style=\"max-width:150px\">$p_sel</select>\n<input name=\"q\" value=\"${esc(f_text)}\" placeholder=\"بحث في الوصف والملاحظات…\" style=\"max-width:220px\">\n<button class=\"btn btn-sm\" type=\"submit\">تصفية</button>\n</form></div>\n")
+    if rows.len() == 0 {
+        let emp: str = empty_state("🧾", "لا معاملات مطابقة — أضف أول معاملة")
+        s.push("<div class=\"card\">$emp</div>")
+    } else {
+        let gear_ic: str = icon("gear")
+        s.push("<div class=\"card\" style=\"padding:0\"><div style=\"overflow-x:auto\"><table class=\"tbl\"><thead><tr><th>الوصف</th><th>التصنيف</th><th>الحساب</th><th>الدفع</th><th>التاريخ</th><th>المبلغ</th><th></th></tr></thead><tbody>\n")
+        for i in 0..rows.len() {
+            let r: TxListRow = rows.get(i) ?? TxListRow {
+                id: 0, uuid: "", description: "", type: "expense", amount_cents: 0, transaction_date: "", payment_method: "cash", category_name: "", category_color: "", account_name: "",
+            }
+            let desc: str = if r.description.len() > 0 { esc(r.description) } else { "معاملة" }
+            let pay_lbl: str = payment_method_label(r.payment_method)
+            let type_pill: str = if r.type == "income" { "<span class=\"pill green\">مدخول</span>" } else { "<span class=\"pill red\">مصروف</span>" }
+            let tx_type: str = r.type
+            let _ = tx_type
+            let amount_cls: str = if r.type == "income" { "amount pos" } else { "amount neg" }
+            let amount_txt: str = fmt_mad(r.amount_cents)
+            let cat_color: str = r.category_color
+            let cat_name: str = esc(r.category_name)
+            let acc_name: str = esc(r.account_name)
+            let tx_date: str = r.transaction_date
+            let rid: str = "$(r.id)"
+            s.push("<tr><td>$desc</td><td><span class=\"cat-dot\" style=\"background:$cat_color\"></span> $cat_name</td><td>$acc_name</td><td class=\"mono\" style=\"color:var(--t3)\">$pay_lbl</td><td class=\"mono\" style=\"color:var(--t3)\">$tx_date</td><td class=\"$amount_cls priv\">$amount_txt $type_pill</td><td style=\"white-space:nowrap\"><button class=\"icon-btn\" data-open=\"txEdit$rid\" title=\"تعديل\">$gear_ic</button></td></tr>\n")
+            let modal: str = tx_edit_modal(r, cats, accs, csrf)?
+            s.push(modal)
+        }
+        s.push("</tbody></table></div></div>\n")
+        // الترقيم
+        let pages_total: u64 = (total.to_u64() + 11) / 12
+        if pages_total > 1 {
+            s.push("<div style=\"display:flex;gap:8px;margin-top:16px;flex-wrap:wrap\" class=\"mono\">\n")
+            for p in 1..=pages_total {
+                let cls: str = if p == page { "btn btn-primary btn-sm" } else { "btn btn-sm" }
+                s.push("<a class=\"$cls\" href=\"/transactions?type=$f_type&category=$f_cat&account=$f_acc&payment_method=$f_pay&q=${esc(f_text)}&page=$p\">$p</a>\n")
+            }
+            s.push("</div>\n")
+        }
+    }
+    let create_modal: str = tx_form_modal("txModal", "معاملة جديدة", "/transactions", .None, cats, accs, csrf)
+    s.push(create_modal)
+    s
+}
+
+/// نموذج معاملة (إنشاء/تعديل) مع منتقي التصنيفات الذكي (الأكثر استخداماً أولاً).
+pub fn tx_form_modal(modal_id: str, title: str, action: str, existing: Option<TxRow>, cats: std.Vec<CategoryRow>, accs: std.Vec<AccountRow>, csrf: str) -> str {
+    let (desc, tx_type, amount, date, pay, notes): (str, str, str, str, str, str) = match existing {
+        .Some(r) => (esc(r.description), r.type.clone(), fmt_mad(r.amount_cents), r.transaction_date.clone(), r.payment_method.clone(), esc(r.notes))
+        .None => ("", "expense", "", "", "cash", "")
+    }
+    let cat_opts: str = "<option value=\"\">غير مصنف</option>"
+    let _ = cat_opts
+    let cat_sel: str = "<option value=\"\">غير مصنف</option>"
+    match existing {
+        .Some(r) => match r.category_id {
+            .Some(cid) => {
+                for i in 0..cats.len() {
+                    let c: CategoryRow = cats.get(i) ?? CategoryRow {
+                        id: 0, name: "", icon: "", color_hex: "", is_system: 0, usage_90d: 0, last_used: "",
+                    }
+                    let mark: str = if c.id == cid { " selected" } else { "" }
+                    cat_sel.push("<option value=\"$(c.id)\"$mark>${esc(c.name)}</option>")
+                }
+            }
+            .None => {
+                for i in 0..cats.len() {
+                    let c: CategoryRow = cats.get(i) ?? CategoryRow {
+                        id: 0, name: "", icon: "", color_hex: "", is_system: 0, usage_90d: 0, last_used: "",
+                    }
+                    cat_sel.push("<option value=\"$(c.id)\">${esc(c.name)}</option>")
+                }
+            }
+        }
+        .None => {
+            for i in 0..cats.len() {
+                let c: CategoryRow = cats.get(i) ?? CategoryRow {
+                    id: 0, name: "", icon: "", color_hex: "", is_system: 0, usage_90d: 0, last_used: "",
+                }
+                cat_sel.push("<option value=\"$(c.id)\">${esc(c.name)}</option>")
+            }
+        }
+    }
+    let acc_sel: str = ""
+    match existing {
+        .Some(r) => {
+            for i in 0..accs.len() {
+                let a: AccountRow = accs.get(i) ?? AccountRow {
+                    id: 0, uuid: "", name: "", type: "cash", balance_cents: 0, currency: "MAD", color_hex: "", is_active: 1,
+                }
+                let mark: str = if a.id == r.account_id { " selected" } else { "" }
+                acc_sel.push("<option value=\"$(a.id)\"$mark>${esc(a.name)}</option>")
+            }
+        }
+        .None => {
+            for i in 0..accs.len() {
+                let a: AccountRow = accs.get(i) ?? AccountRow {
+                    id: 0, uuid: "", name: "", type: "cash", balance_cents: 0, currency: "MAD", color_hex: "", is_active: 1,
+                }
+                acc_sel.push("<option value=\"$(a.id)\">${esc(a.name)}</option>")
+            }
+        }
+    }
+    let exp_sel: str = if tx_type == "expense" { " selected" } else { "" }
+    let inc_sel: str = if tx_type == "income" { " selected" } else { "" }
+    let pay_sel: str = ""
+    for pm in ["cash", "card", "transfer", "other"] {
+        let lbl: str = payment_method_label(pm)
+        let mark: str = if pm == pay { " selected" } else { "" }
+        pay_sel.push("<option value=\"$pm\"$mark>$lbl</option>")
+    }
+    let csrf_input: str = if csrf.len() > 0 { "<input type=\"hidden\" name=\"_token\" value=\"$csrf\">" } else { "" }
+    "<div class=\"overlay\" id=\"$modal_id\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>$title</h3><button class=\"x-btn\" onclick=\"tfClose('$modal_id')\">✕</button></div>\n<form method=\"POST\" action=\"$action\">\n<div class=\"form-grid\">\n<div class=\"field\"><label>// الوصف</label><input name=\"description\" value=\"$desc\" placeholder=\"مثال: قهوة الصباح\"></div>\n<div class=\"field\"><label>// المبلغ</label><input name=\"amount\" value=\"$amount\" placeholder=\"0.00\" inputmode=\"decimal\" required></div>\n<div class=\"field\"><label>// التصنيف</label><select name=\"category_id\">$cat_sel</select></div>\n<div class=\"field\"><label>// الحساب</label><select name=\"account_id\">$acc_sel</select></div>\n<div class=\"field\"><label>// النوع</label><select name=\"type\"><option value=\"expense\"$exp_sel>مصروف</option><option value=\"income\"$inc_sel>مدخول</option></select></div>\n<div class=\"field\"><label>// طريقة الدفع</label><select name=\"payment_method\">$pay_sel</select></div>\n<div class=\"field\"><label>// التاريخ</label><input type=\"date\" name=\"transaction_date\" value=\"$date\" required></div>\n</div>\n<div class=\"field\"><label>// ملاحظات</label><textarea name=\"notes\" rows=\"2\" placeholder=\"ملاحظات إضافية…\">$notes</textarea></div>\n$csrf_input<button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">حفظ المعاملة</button>\n</form></div></div>"
+}
+
+fn tx_edit_modal(r: TxListRow, cats: std.Vec<CategoryRow>, accs: std.Vec<AccountRow>, csrf: str) -> str needs { sql.Db } fails { sql.Error } {
+    // جلب السجل الكامل للنموذج
+    let .Some(full) = tx_full(r.id)? else {
+        return ""
+    }
+    let rid: str = "$(r.id)"
+    let action: str = "/transactions/$rid/update"
+    tx_form_modal("txEdit$rid", "تعديل المعاملة", action, .Some(full), cats, accs, csrf)
+}
+
+pub fn tx_full(id: i64) -> Option<TxRow> needs { sql.Db } fails { sql.Error } {
+    // بسيط: يُستدعى بمعرف داخل صف المستخدم بعد التحقق
+    sql.query_opt<TxRow>("SELECT id, uuid, category_id, account_id, type, COALESCE(description, '') AS description, amount_cents, transaction_date, payment_method, COALESCE(notes, '') AS notes FROM transactions WHERE id = ? AND deleted_at IS NULL", [sql.int(id)])?
+}
+
+/// تطبيق أثر المعاملة على رصيد الحساب (كما في TransactionService).
+fn apply_balance(account_id: i64, tx_type: str, amount: i64, sign: i64) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    let delta: i64 = if tx_type == "income" { amount * sign } else { -amount * sign }
+    let current: i64 = sql.scalar<i64>("SELECT balance_cents FROM accounts WHERE id = ?", [sql.int(account_id)])?
+    let next: i64 = current + delta
+    if next < 0 {
+        return .Some("الرصيد غير كافٍ")
+    }
+    let _ = sql.exec("UPDATE accounts SET balance_cents = ? WHERE id = ?", [sql.int(next), sql.int(account_id)])?
+    .None
+}
+
+pub fn handle_tx_store(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let pairs: std.Vec<(str, str)> = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+    let tx_type: str = form_str(pairs, "type")
+    if tx_type != "expense" && tx_type != "income" {
+        return back_with_err(ctx, "/transactions", "نوع المعاملة غير صالح")?
+    }
+    let .Some(amount) = form_cents(pairs, "amount") else {
+        return back_with_err(ctx, "/transactions", "المبلغ غير صالح")?
+    }
+    if amount <= 0 {
+        return back_with_err(ctx, "/transactions", "المبلغ يجب أن يكون أكبر من صفر")?
+    }
+    let .Some(account_id) = form_i64(pairs, "account_id") else {
+        return back_with_err(ctx, "/transactions", "الحساب مطلوب")?
+    }
+    let acc_owned: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM accounts WHERE id = ? AND user_id = ? AND deleted_at IS NULL", [sql.int(account_id), sql.int(user.id)])?
+    if acc_owned == 0 {
+        return back_with_err(ctx, "/transactions", "الحساب غير موجود")?
+    }
+    let category_id: Option<i64> = match form_i64(pairs, "category_id") {
+        .Some(cid) => .Some(cid)
+        .None => .None
+    }
+    let cat_ok: bool = match category_id {
+        .Some(cid) => sql.scalar<i64>("SELECT COUNT(*) FROM categories WHERE id = ? AND (is_system = 1 OR user_id = ?) AND deleted_at IS NULL", [sql.int(cid), sql.int(user.id)])? > 0
+        .None => true
+    }
+    if !cat_ok {
+        return back_with_err(ctx, "/transactions", "التصنيف غير صالح")?
+    }
+    // فحص الرصيد للمصروف
+    if tx_type == "expense" {
+        let bal: i64 = sql.scalar<i64>("SELECT balance_cents FROM accounts WHERE id = ?", [sql.int(account_id)])?
+        if bal - amount < 0 {
+            return back_with_err(ctx, "/transactions", "الرصيد غير كافٍ")?
+        }
+    }
+    let date: str = form_str(pairs, "transaction_date")
+    let stamp: str = now_stamp()
+    let _ = sql.exec(
+        "INSERT INTO transactions(uuid, user_id, category_id, account_id, type, description, amount_cents, currency, transaction_date, notes, payment_method, tags, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, 'MAD', ?, ?, ?, '[]', ?, ?)",
+        [
+            sql.text(uuid_v4()?), sql.int(user.id),
+            match category_id { .Some(c) => sql.int(c), .None => sql.null() },
+            sql.int(account_id), sql.text(tx_type), sql.text(form_str(pairs, "description")), sql.int(amount),
+            sql.text(date), sql.text(form_str(pairs, "notes")), sql.text(form_str(pairs, "payment_method")),
+            sql.text(stamp), sql.text(stamp),
+        ],
+    )?
+    // تطبيق الرصيد
+    let _ = apply_balance(account_id, tx_type, amount, 1)?
+    // فحص الميزانيات (تنبيهات)
+    check_budget_alerts(user.id, category_id)?
+    back_with_ok(ctx, "/transactions", "تمت إضافة المعاملة")?
+}
+
+pub fn handle_tx_update(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let .Some(id) = path_id(req) else {
+        return redirect("/transactions")
+    }
+    let .Some(old) = tx_by_id(user.id, id)? else {
+        return back_with_err(ctx, "/transactions", "المعاملة غير موجودة")?
+    }
+    let pairs: std.Vec<(str, str)> = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+    let tx_type: str = form_str(pairs, "type")
+    let .Some(amount) = form_cents(pairs, "amount") else {
+        return back_with_err(ctx, "/transactions", "المبلغ غير صالح")?
+    }
+    if amount <= 0 {
+        return back_with_err(ctx, "/transactions", "المبلغ يجب أن يكون أكبر من صفر")?
+    }
+    let .Some(account_id) = form_i64(pairs, "account_id") else {
+        return back_with_err(ctx, "/transactions", "الحساب مطلوب")?
+    }
+    let category_id: Option<i64> = form_i64(pairs, "category_id")
+    // تراجع عن الأثر القديم
+    let _ = apply_balance(old.account_id, old.type, old.amount_cents, -1)?
+    // تطبيق الأثر الجديد مع فحص الرصيد
+    if tx_type == "expense" {
+        let bal: i64 = sql.scalar<i64>("SELECT balance_cents FROM accounts WHERE id = ?", [sql.int(account_id)])?
+        if bal - amount < 0 {
+            let _ = apply_balance(old.account_id, old.type, old.amount_cents, 1)?
+            return back_with_err(ctx, "/transactions", "الرصيد غير كافٍ")?
+        }
+    }
+    let _ = apply_balance(account_id, tx_type, amount, 1)?
+    let stamp: str = now_stamp()
+    let _ = sql.exec(
+        "UPDATE transactions SET category_id = ?, account_id = ?, type = ?, description = ?, amount_cents = ?, transaction_date = ?, notes = ?, payment_method = ?, updated_at = ? WHERE id = ?",
+        [
+            match category_id { .Some(c) => sql.int(c), .None => sql.null() },
+            sql.int(account_id), sql.text(tx_type), sql.text(form_str(pairs, "description")), sql.int(amount),
+            sql.text(form_str(pairs, "transaction_date")), sql.text(form_str(pairs, "notes")), sql.text(form_str(pairs, "payment_method")),
+            sql.text(stamp), sql.int(id),
+        ],
+    )?
+    check_budget_alerts(user.id, category_id)?
+    back_with_ok(ctx, "/transactions", "تم تحديث المعاملة")?
+}
+
+pub fn handle_tx_destroy(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let .Some(id) = path_id(req) else {
+        return redirect("/transactions")
+    }
+    let .Some(old) = tx_by_id(user.id, id)? else {
+        return back_with_err(ctx, "/transactions", "المعاملة غير موجودة")?
+    }
+    // تراجع عن الأثر ثم حذف ناعم
+    let _ = apply_balance(old.account_id, old.type, old.amount_cents, -1)?
+    let stamp: str = now_stamp()
+    let _ = sql.exec("UPDATE transactions SET deleted_at = ?, updated_at = ? WHERE id = ?", [sql.text(stamp), sql.text(stamp), sql.int(id)])?
+    back_with_ok(ctx, "/transactions", "تم حذف المعاملة")?
+}
+
+/// فحص تجاوز الميزانيات بعد تغيير معاملة (يُستكمل في مهمة الميزانيات).
+pub fn check_budget_alerts(user_id: i64, category_id: Option<i64>) -> i64 needs { sql.Db } fails { sql.Error } {
+    // placeholder يُستبدل عند بناء صفحة الميزانيات
+    let _ = user_id
+    let _ = category_id
+    0
+}

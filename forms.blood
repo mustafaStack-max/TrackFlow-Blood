@@ -1,0 +1,111 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// مساعدات النماذج: قراءة الحقول من POST وتنظيفها.
+// Form helpers: field extraction and cleaning for POST bodies.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// قراءة حقل نصي من نموذج.
+pub fn form_str(pairs: std.Vec<(str, str)>, name: str) -> str {
+    let v: str = http.Form.get_cloned(pairs, name) ?? ""
+    v.trim()
+}
+
+/// قراءة حقل اختياري فارغ (None عند "").
+pub fn form_opt(pairs: std.Vec<(str, str)>, name: str) -> Option<str> {
+    let v: str = form_str(pairs, name)
+    if v.len() == 0 { .None } else { .Some(v) }
+}
+
+/// قراءة رقم i64 اختياري.
+pub fn form_i64(pairs: std.Vec<(str, str)>, name: str) -> Option<i64> {
+    let v: str = form_str(pairs, name)
+    if v.len() == 0 {
+        return .None
+    }
+    .Some(std.num.parse_i64(v) ?? 0)
+}
+
+/// قراءة مبلغ بالسنتيمات (يقبل 12 / 12.5 / 1,000.25).
+pub fn form_cents(pairs: std.Vec<(str, str)>, name: str) -> Option<i64> {
+    let v: str = form_str(pairs, name)
+    if v.len() == 0 {
+        return .None
+    }
+    parse_cents(v)
+}
+
+/// قراءة قيمة منطقية من checkbox (on/1/true).
+pub fn form_bool(pairs: std.Vec<(str, str)>, name: str) -> bool {
+    let v: str = form_str(pairs, name)
+    v == "on" || v == "1" || v == "true"
+}
+
+/// تحليل معرف المسار {id} إلى i64.
+pub fn path_id(req: http.Request) -> Option<i64> {
+    let .Some(raw) = req.param(0u64) else {
+        return .None
+    }
+    if raw.len() == 0 {
+        return .None
+    }
+    for i in 0..raw.len() {
+        let c: u8 = raw.byte(i)
+        if c < '0' || c > '9' {
+            return .None
+        }
+    }
+    .Some(std.num.parse_i64(raw) ?? 0)
+}
+
+/// تسميات أنواع الحسابات كما في الأصل.
+pub fn account_type_label(t: str) -> str {
+    match t {
+        "cash" => "نقدي"
+        "bank" => "بنكي"
+        "card" => "بطاقة"
+        "savings" => "ادخار"
+        _ => "أخرى"
+    }
+}
+
+pub fn account_type_icon(t: str) -> str {
+    match t {
+        "cash" => "money"
+        "bank" => "bank"
+        "card" => "card"
+        "savings" => "shield"
+        _ => "wallet"
+    }
+}
+
+/// تسميات طرق الدفع.
+pub fn payment_method_label(m: str) -> str {
+    match m {
+        "cash" => "نقداً"
+        "card" => "بطاقة"
+        "transfer" => "تحويل"
+        _ => "أخرى"
+    }
+}
+
+/// تسمية نوع المعاملة.
+pub fn tx_type_label(t: str) -> str {
+    if t == "income" { "مدخول" } else { "مصروف" }
+}
+
+/// أيقونات التصنيفات (14 كما في الأصل).
+pub fn category_icon_key(i: str) -> str {
+    match i {
+        "cart" => "cart"
+        "bus" => "bus"
+        "receipt" => "receipt"
+        "heart" => "heart"
+        "book" => "book"
+        "game" => "game"
+        "shirt" => "shirt"
+        "wallet" => "wallet"
+        "coins" => "coins"
+        _ => "money"
+    }
+}

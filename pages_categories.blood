@@ -1,0 +1,190 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// التصنيفات: نظامية + شخصية، إحصائيات الاستخدام، منع حذف المستخدمة في التزامات.
+// Categories: system + user, usage stats, delete guard for recurring rules.
+// ─────────────────────────────────────────────────────────────────────────────
+
+@derive(sql.Row)
+pub struct CategoryRow {
+    pub id: i64,
+    pub name: str,
+    pub icon: str,
+    pub color_hex: str,
+    pub is_system: i64,
+    pub usage_90d: i64,
+    pub last_used: str,
+}
+
+/// كل التصنيفات المتاحة للمستخدم (نظامية + شخصية) مرتبة بالاستخدام.
+pub fn categories_of(user_id: i64) -> std.Vec<CategoryRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_as<CategoryRow>(
+        "SELECT c.id, c.name, c.icon, c.color_hex, c.is_system, (SELECT COUNT(*) FROM transactions t WHERE t.category_id = c.id AND t.user_id = ? AND t.deleted_at IS NULL AND t.transaction_date >= date('now', '-90 day')) AS usage_90d, COALESCE((SELECT MAX(t.transaction_date) FROM transactions t WHERE t.category_id = c.id AND t.user_id = ? AND t.deleted_at IS NULL), '') AS last_used FROM categories c WHERE (c.is_system = 1 OR c.user_id = ?) AND c.deleted_at IS NULL ORDER BY c.is_system DESC, c.name",
+        [sql.int(user_id), sql.int(user_id), sql.int(user_id)],
+    )?
+}
+
+pub fn page_categories(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let rows: std.Vec<CategoryRow> = categories_of(user.id)?
+    let stats: NavStats = nav_stats(user.id)?
+    let (flash, flash_type): (str, str) = flash_of(ctx)
+    let content: str = build_categories_page(rows, user.id, csrf)?
+    let page: str = app_shell("/categories", "التصنيفات", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)
+    html_response(200, page)
+}
+
+fn build_categories_page(rows: std.Vec<CategoryRow>, user_id: i64, csrf: str) -> str needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let plus_ic: str = icon("plus")
+    let s: str = page_head("التصنيفات", "نظامية مشتركة + تصنيفاتك الخاصة", "<button class=\"btn btn-primary\" data-open=\"catModal\">$plus_ic تصنيف جديد</button>")
+    let sys_count: i64 = 0
+    let user_count: i64 = 0
+    for i in 0..rows.len() {
+        let r: CategoryRow = rows.get(i) ?? CategoryRow {
+            id: 0, name: "", icon: "", color_hex: "", is_system: 1, usage_90d: 0, last_used: "",
+        }
+        if r.is_system == 1 {
+            sys_count += 1
+        } else {
+            user_count += 1
+        }
+    }
+    s.push("<div class=\"grid g3\" style=\"margin-bottom:20px\">\n<div class=\"card\"><div class=\"kpi-lbl\">تصنيفات نظامية</div><div class=\"kpi-val\">$sys_count</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">تصنيفاتك</div><div class=\"kpi-val\">$user_count</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">الإجمالي</div><div class=\"kpi-val\">${rows.len()}</div></div>\n</div>\n")
+    if rows.len() == 0 {
+        let emp: str = empty_state("🏷️", "لا تصنيفات")
+        s.push("<div class=\"card\">$emp</div>")
+    } else {
+        s.push("<div class=\"grid g4\">\n")
+        for i in 0..rows.len() {
+            let r: CategoryRow = rows.get(i) ?? CategoryRow {
+                id: 0, name: "", icon: "", color_hex: "", is_system: 1, usage_90d: 0, last_used: "",
+            }
+            let ic_key: str = category_icon_key(r.icon)
+            let cat_ic: str = icon(ic_key)
+            let sys_pill: str = if r.is_system == 1 { "<span class=\"pill cyan\">نظامي</span>" } else { "" }
+            let usage_lbl: str = if r.usage_90d > 0 { "${r.usage_90d} عملية · آخر 90 يوم" } else { "لا استخدام حديث" }
+            let edit_btn: str = if r.is_system == 0 {
+                let gear_ic: str = icon("gear")
+                "<button class=\"icon-btn\" data-open=\"catEdit$(r.id)\" title=\"تعديل\">$gear_ic</button>"
+            } else {
+                ""
+            }
+            let del_btn: str = if r.is_system == 0 {
+                "<form method=\"POST\" action=\"/categories/${r.id}/delete\" data-confirm=\"حذف التصنيف؟ ستصبح معاملاته «غير مصنفة».\" style=\"margin-top:8px\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-danger btn-sm\" type=\"submit\">حذف</button></form>"
+            } else {
+                ""
+            }
+            let modal: str = if r.is_system == 0 { category_edit_modal(r.clone(), csrf) } else { "" }
+            s.push("<div class=\"card\">\n<div class=\"card-h\"><div class=\"card-t\"><span class=\"cat-dot\" style=\"background:${r.color_hex};width:14px;height:14px\"></span> $cat_ic ${esc(r.name)}</div>$edit_btn</div>\n<div>$sys_pill <span class=\"pill gray\">$usage_lbl</span></div>\n$del_btn\n</div>\n$modal\n")
+        }
+        s.push("</div>")
+    }
+    let modal_html: str = category_create_modal()
+    s.push(modal_html)
+    s
+}
+
+/// اختيار الأيقونة (قائمة ثابتة كما في الأصل).
+fn icon_options(selected: str) -> str {
+    let icons: std.Vec<str> = ["cart", "bus", "receipt", "heart", "book", "game", "shirt", "wallet", "coins", "money"]
+    let out: str = ""
+    for i in 0..icons.len() {
+        let ic: str = icons.get(i) ?? "money"
+        let mark: str = if ic == selected { " selected" } else { "" }
+        out.push("<option value=\"$ic\"$mark>$ic</option>")
+    }
+    out
+}
+
+fn category_fields(c: Option<CategoryRow>) -> str {
+    let (name, ic, color): (str, str, str) = match c {
+        .Some(r) => (esc(r.name), r.icon.clone(), r.color_hex.clone())
+        .None => ("", "cart", "#00e676")
+    }
+    let opts: str = icon_options(ic)
+    "<div class=\"form-grid\">\n<div class=\"field\"><label>// الاسم</label><input name=\"name\" value=\"$name\" placeholder=\"مثال: قهوة الصباح\" required></div>\n<div class=\"field\"><label>// الأيقونة</label><select name=\"icon\">$opts</select></div>\n<div class=\"field\"><label>// اللون</label><input type=\"color\" name=\"color\" value=\"$color\" style=\"height:44px;padding:4px\"></div>\n</div>"
+}
+
+fn category_create_modal() -> str {
+    let fields: str = category_fields(.None)
+    "<div class=\"overlay\" id=\"catModal\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>تصنيف جديد</h3><button class=\"x-btn\" onclick=\"tfClose('catModal')\">✕</button></div>\n<form method=\"POST\" action=\"/categories\">$fields<button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">إضافة التصنيف</button></form></div></div>"
+}
+
+fn category_edit_modal(move r: CategoryRow, csrf: str) -> str {
+    let fields: str = category_fields(.Some(r.clone()))
+    "<div class=\"overlay\" id=\"catEdit$(r.id)\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>تعديل التصنيف</h3><button class=\"x-btn\" onclick=\"tfClose('catEdit$(r.id)')\">✕</button></div>\n<form method=\"POST\" action=\"/categories/${r.id}/update\">$fields<input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">حفظ</button></form></div></div>"
+}
+
+pub fn handle_category_store(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let pairs: std.Vec<(str, str)> = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+    let name: str = form_str(pairs, "name")
+    if name.len() == 0 || name.len() > 20 {
+        return back_with_err(ctx, "/categories", "الاسم مطلوب (20 حرفاً كحد أقصى)")?
+    }
+    let dup: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM categories WHERE (user_id = ? OR is_system = 1) AND name = ? AND deleted_at IS NULL", [sql.int(user.id), sql.text(name)])?
+    if dup > 0 {
+        return back_with_err(ctx, "/categories", "يوجد تصنيف بهذا الاسم")?
+    }
+    let stamp: str = now_stamp()
+    let _ = sql.exec(
+        "INSERT INTO categories(user_id, name, icon, color_hex, is_system, created_at, updated_at) VALUES(?, ?, ?, ?, 0, ?, ?)",
+        [sql.int(user.id), sql.text(name), sql.text(form_str(pairs, "icon")), sql.text(form_str(pairs, "color")), sql.text(stamp), sql.text(stamp)],
+    )?
+    back_with_ok(ctx, "/categories", "تم إنشاء التصنيف")?
+}
+
+pub fn handle_category_update(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let .Some(id) = path_id(req) else {
+        return redirect("/categories")
+    }
+    let pairs: std.Vec<(str, str)> = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+    let name: str = form_str(pairs, "name")
+    let owned: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM categories WHERE id = ? AND user_id = ? AND is_system = 0 AND deleted_at IS NULL", [sql.int(id), sql.int(user.id)])?
+    if owned == 0 {
+        return back_with_err(ctx, "/categories", "التصنيف غير موجود")?
+    }
+    if name.len() == 0 {
+        return back_with_err(ctx, "/categories", "الاسم مطلوب")?
+    }
+    let dup: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM categories WHERE name = ? AND id != ? AND (user_id = ? OR is_system = 1) AND deleted_at IS NULL", [sql.text(name), sql.int(id), sql.int(user.id)])?
+    if dup > 0 {
+        return back_with_err(ctx, "/categories", "يوجد تصنيف بهذا الاسم")?
+    }
+    let stamp: str = now_stamp()
+    let _ = sql.exec(
+        "UPDATE categories SET name = ?, icon = ?, color_hex = ?, updated_at = ? WHERE id = ?",
+        [sql.text(name), sql.text(form_str(pairs, "icon")), sql.text(form_str(pairs, "color")), sql.text(stamp), sql.int(id)],
+    )?
+    back_with_ok(ctx, "/categories", "تم تحديث التصنيف")?
+}
+
+pub fn handle_category_destroy(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let .Some(id) = path_id(req) else {
+        return redirect("/categories")
+    }
+    let owned: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM categories WHERE id = ? AND user_id = ? AND is_system = 0 AND deleted_at IS NULL", [sql.int(id), sql.int(user.id)])?
+    if owned == 0 {
+        return back_with_err(ctx, "/categories", "التصنيف غير موجود")?
+    }
+    // منع حذف التصنيفات المستخدمة في التزامات نشطة (كما في الأصل)
+    let in_rules: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM recurring_rules WHERE category_id = ? AND deleted_at IS NULL", [sql.int(id)])?
+    if in_rules > 0 {
+        return back_with_err(ctx, "/categories", "لا يمكن حذف تصنيف مرتبط بالتزام متكرر")?
+    }
+    let stamp: str = now_stamp()
+    let _ = sql.exec("UPDATE categories SET deleted_at = ?, updated_at = ? WHERE id = ?", [sql.text(stamp), sql.text(stamp), sql.int(id)])?
+    // معاملات هذا التصنيف تصبح غير مصنفة
+    let _ = sql.exec("UPDATE transactions SET category_id = NULL WHERE category_id = ?", [sql.int(id)])?
+    back_with_ok(ctx, "/categories", "تم حذف التصنيف")?
+}
