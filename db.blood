@@ -1,0 +1,276 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// المخطط الكامل لقاعدة البيانات — مطابق لهجرات الأصل Laravel (SQLite).
+// Full database schema, mirroring the original Laravel migrations.
+// المبالغ مخزنة بالسنتيمات (i64) لضمان دقة الحسابات.
+// ─────────────────────────────────────────────────────────────────────────────
+
+pub const SCHEMA_SQL: str = "
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid TEXT NOT NULL,
+    username TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    password TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'user',
+    currency TEXT NOT NULL DEFAULT 'MAD',
+    locale TEXT NOT NULL DEFAULT 'ar-MA',
+    timezone TEXT NOT NULL DEFAULT 'Africa/Casablanca',
+    is_active INTEGER NOT NULL DEFAULT 1,
+    last_login_at TEXT,
+    remember_token TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    csrf_token TEXT NOT NULL,
+    last_activity INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL DEFAULT 'cash',
+    balance_cents INTEGER NOT NULL DEFAULT 0,
+    currency TEXT NOT NULL DEFAULT 'MAD',
+    color_hex TEXT NOT NULL DEFAULT '#00e676',
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_accounts_user ON accounts(user_id);
+CREATE TABLE IF NOT EXISTS categories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    name TEXT NOT NULL,
+    icon TEXT NOT NULL DEFAULT 'default-icon',
+    color_hex TEXT NOT NULL DEFAULT '#00e676',
+    is_system INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_categories_user ON categories(user_id);
+CREATE TABLE IF NOT EXISTS transactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    category_id INTEGER,
+    account_id INTEGER NOT NULL,
+    type TEXT NOT NULL DEFAULT 'expense',
+    description TEXT,
+    amount_cents INTEGER NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'MAD',
+    transaction_date TEXT NOT NULL,
+    notes TEXT,
+    receipt_url TEXT,
+    location TEXT,
+    payment_method TEXT NOT NULL DEFAULT 'cash',
+    tags TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_tx_user_date ON transactions(user_id, transaction_date);
+CREATE INDEX IF NOT EXISTS idx_tx_user_cat_date ON transactions(user_id, category_id, transaction_date);
+CREATE INDEX IF NOT EXISTS idx_tx_user_type_date ON transactions(user_id, type, transaction_date);
+CREATE TABLE IF NOT EXISTS budgets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    category_id INTEGER,
+    name TEXT,
+    amount_cents INTEGER NOT NULL,
+    period TEXT NOT NULL DEFAULT 'monthly',
+    rollover_enabled INTEGER NOT NULL DEFAULT 0,
+    warn_pct REAL NOT NULL DEFAULT 80,
+    critical_pct REAL NOT NULL DEFAULT 100,
+    starts_at TEXT,
+    ends_at TEXT,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    alerted_period TEXT,
+    alerted_level TEXT NOT NULL DEFAULT 'none',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_budgets_user ON budgets(user_id);
+CREATE TABLE IF NOT EXISTS transfers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    from_account_id INTEGER NOT NULL,
+    to_account_id INTEGER NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    fee_cents INTEGER NOT NULL DEFAULT 0,
+    currency TEXT NOT NULL DEFAULT 'MAD',
+    description TEXT,
+    transfer_date TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_transfers_user_date ON transfers(user_id, transfer_date);
+CREATE INDEX IF NOT EXISTS idx_transfers_from ON transfers(from_account_id);
+CREATE INDEX IF NOT EXISTS idx_transfers_to ON transfers(to_account_id);
+CREATE TABLE IF NOT EXISTS financial_goals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    account_id INTEGER,
+    name TEXT NOT NULL,
+    target_amount_cents INTEGER NOT NULL,
+    saved_amount_cents INTEGER NOT NULL DEFAULT 0,
+    deadline TEXT,
+    color_hex TEXT,
+    notes TEXT,
+    completed_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_goals_user ON financial_goals(user_id);
+CREATE TABLE IF NOT EXISTS recurring_rules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'MAD',
+    category_id INTEGER NOT NULL,
+    account_id INTEGER NOT NULL,
+    frequency TEXT NOT NULL,
+    start_date TEXT NOT NULL,
+    end_date TEXT,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    auto_generate INTEGER NOT NULL DEFAULT 1,
+    next_due_at TEXT NOT NULL,
+    suspended_reason TEXT,
+    notes TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_rules_active_due ON recurring_rules(is_active, next_due_at);
+CREATE INDEX IF NOT EXISTS idx_rules_user ON recurring_rules(user_id, is_active);
+CREATE TABLE IF NOT EXISTS recurring_occurrences (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recurring_rule_id INTEGER NOT NULL,
+    due_date TEXT NOT NULL,
+    status TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    currency TEXT NOT NULL,
+    type TEXT NOT NULL,
+    account_id INTEGER NOT NULL,
+    account_name TEXT NOT NULL,
+    category_id INTEGER NOT NULL,
+    category_name TEXT NOT NULL,
+    transaction_id INTEGER,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    processed_at TEXT,
+    failure_reason TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(recurring_rule_id, due_date)
+);
+CREATE INDEX IF NOT EXISTS idx_occ_status_due ON recurring_occurrences(status, due_date);
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    data_json TEXT NOT NULL,
+    read_at TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id);
+CREATE TABLE IF NOT EXISTS agent_conversations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    title TEXT,
+    interaction_id TEXT,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+CREATE TABLE IF NOT EXISTS agent_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid TEXT NOT NULL,
+    conversation_id INTEGER NOT NULL,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    tool_calls TEXT NOT NULL DEFAULT '[]',
+    tool_results TEXT NOT NULL DEFAULT '[]',
+    metadata TEXT NOT NULL DEFAULT '{}',
+    tokens_used INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pending_actions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    token TEXT NOT NULL UNIQUE,
+    user_id INTEGER NOT NULL,
+    message_id INTEGER,
+    action_type TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    impact_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'pending',
+    expires_at TEXT NOT NULL,
+    executed_at TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent_memories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'agent',
+    confirmed_at TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE(user_id, key)
+);
+"
+
+/// التصنيفات النظامية التسعة كما في SystemCategorySeeder.
+pub fn system_categories() -> std.Vec<(str, str, str)> {
+    let out: std.Vec<(str, str, str)> = std.Vec.new()
+    out.push(("قوت ومونة".clone(), "cart".clone(), "#00e676".clone()))
+    out.push(("مواصلات".clone(), "bus".clone(), "#00d4ff".clone()))
+    out.push(("فواتير وخدمات".clone(), "receipt".clone(), "#ffb74d".clone()))
+    out.push(("صحة".clone(), "heart".clone(), "#ff5c5c".clone()))
+    out.push(("تعليم".clone(), "book".clone(), "#b388ff".clone()))
+    out.push(("ترفيه".clone(), "game".clone(), "#ffc107".clone()))
+    out.push(("ملبوسات".clone(), "shirt".clone(), "#4dd0e1".clone()))
+    out.push(("راتب".clone(), "wallet".clone(), "#00e676".clone()))
+    out.push(("مداخيل أخرى".clone(), "coins".clone(), "#8bc34a".clone()))
+    out
+}
+
+/// تهيئة قاعدة البيانات: المخطط + التصنيفات النظامية (idempotent مثل الهجرات).
+pub fn init_db() needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    sql.exec_script(SCHEMA_SQL)?
+    seed_system_categories()?
+}
+
+priv fn seed_system_categories() needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let stamp: str = now_stamp()
+    let cats: std.Vec<(str, str, str)> = system_categories()
+    for i in 0..cats.len() {
+        let (name, icon, color) = cats.get(i) ?? ("", "", "")
+        let exists: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM categories WHERE name = $name AND is_system = 1", [sql.Val.Text(name.clone())])?
+        if exists == 0 {
+            let _ = sql.exec(
+                "INSERT INTO categories(user_id, name, icon, color_hex, is_system, created_at, updated_at) VALUES(NULL, $name, $icon, $color, 1, $stamp, $stamp)",
+                [sql.Val.Text(name.clone()), sql.Val.Text(icon.clone()), sql.Val.Text(color.clone()), sql.Val.Text(stamp.clone())],
+            )?
+        }
+    }
+}

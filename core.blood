@@ -1,0 +1,346 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// النواة المشتركة: هويات، وقت (توقيت الدار البيضاء)، مبالغ، تسميات عربية.
+// Common core: ids, Casablanca time, money, Arabic labels.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// إزاحة توقيت الدار البيضاء عن UTC بالثواني (UTC+1).
+pub const CASABLANCA_OFFSET: i64 = 3600
+
+/// عدد الثواني التي تعتبر بعدها الجلسة منتهية (120 دقيقة، مثل الجلسات في الأصل).
+pub const SESSION_LIFETIME_SECS: i64 = 7200
+
+/// الأشهر العربية المختصرة كما في الأصل (theme.js).
+pub fn ar_month_short(m: u32) -> str {
+    match m {
+        1 => "ينا"
+        2 => "فبر"
+        3 => "مار"
+        4 => "أبر"
+        5 => "ماي"
+        6 => "يون"
+        7 => "يول"
+        8 => "غشت"
+        9 => "شتن"
+        10 => "أكت"
+        11 => "نون"
+        _ => "دجن"
+    }
+}
+
+/// الأشهر العربية الكاملة.
+pub fn ar_month_long(m: u32) -> str {
+    match m {
+        1 => "يناير"
+        2 => "فبراير"
+        3 => "مارس"
+        4 => "أبريل"
+        5 => "ماي"
+        6 => "يونيو"
+        7 => "يوليوز"
+        8 => "غشت"
+        9 => "شتنبر"
+        10 => "أكتوبر"
+        11 => "نونبر"
+        _ => "دجنبر"
+    }
+}
+
+/// UUID v4 من عشوائية نظام التشغيل (مثل Str::uuid في الأصل).
+pub fn uuid_v4() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let b: std.Vec<u8> = std.sys.Random.bytes(16)?
+    let out: str = ""
+    for i in 0..16u64 {
+        let raw: u8 = b.get(i) ?? 0
+        let v: u8 = if i == 6 {
+            (raw & 0x0F) | 0x40
+        } else if i == 8 {
+            (raw & 0x3F) | 0x80
+        } else {
+            raw
+        }
+        let hi: u8 = v >> 4
+        let lo: u8 = v & 0x0F
+        out.push(hex_digit(hi))
+        out.push(hex_digit(lo))
+        if i == 3 || i == 5 || i == 7 || i == 9 {
+            out.push("-")
+        }
+    }
+    out
+}
+
+fn hex_digit(v: u8) -> str {
+    match v {
+        0 => "0"
+        1 => "1"
+        2 => "2"
+        3 => "3"
+        4 => "4"
+        5 => "5"
+        6 => "6"
+        7 => "7"
+        8 => "8"
+        9 => "9"
+        10 => "a"
+        11 => "b"
+        12 => "c"
+        13 => "d"
+        14 => "e"
+        _ => "f"
+    }
+}
+
+/// رمز جلسة عشوائي (64 حرفاً سداسياً) من عشوائية النظام.
+pub fn session_token() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let b: std.Vec<u8> = std.sys.Random.bytes(32)?
+    let out: str = ""
+    for i in 0..b.len() {
+        let v: u8 = b.get(i) ?? 0
+        let hi: u8 = v >> 4
+        let lo: u8 = v & 0x0F
+        out.push(hex_digit(hi))
+        out.push(hex_digit(lo))
+    }
+    out
+}
+
+// ── الوقت ──
+
+/// التاريخ والوقت الآن بتوقيت الدار البيضاء.
+pub fn now_local() -> std.time.DateTime needs { std.sys.Clock } {
+    std.time.at_offset(std.sys.Clock.wall(), CASABLANCA_OFFSET)
+}
+
+/// السنة الحالية.
+pub fn now_year() -> i32 needs { std.sys.Clock } {
+    now_local().date.year
+}
+
+/// الشهر الحالي (1..12).
+pub fn now_month() -> u32 needs { std.sys.Clock } {
+    now_local().date.month.to_u32()
+}
+
+/// تاريخ اليوم بصيغة YYYY-MM-DD.
+pub fn today_iso() -> str needs { std.sys.Clock } {
+    std.time.format_date(now_local().date)
+}
+
+/// اللحظة الحالية بصيغة YYYY-MM-DD HH:MM:SS (مثل Laravel).
+pub fn now_stamp() -> str needs { std.sys.Clock } {
+    let d: std.time.Date = now_local().date
+    let t: std.time.TimeOfDay = now_local().time
+    let year: str = "$d.year"
+    let mon: str = p2(d.month.to_u32())
+    let day: str = p2(d.day.to_u32())
+    let hour: str = p2(t.hour.to_u32())
+    let min: str = p2(t.minute.to_u32())
+    let sec: str = p2(t.second.to_u32())
+    "$year-$mon-$day $hour:$min:$sec"
+}
+
+/// وقت Unix الحالي بالثواني.
+pub fn unix_now() -> i64 needs { std.sys.Clock } {
+    let t: std.time.Timestamp = std.sys.Clock.wall()
+    t.ns / 1000000000
+}
+
+fn p2(v: u32) -> str {
+    if v < 10 {
+        "0$v"
+    } else {
+        "$v"
+    }
+}
+
+/// تحويل ثواني Unix إلى تاريخ محلي YYYY-MM-DD.
+pub fn date_from_unix(secs: i64) -> str {
+    let ts: std.time.Timestamp = std.time.Timestamp { ns: secs * 1000000000 }
+    let dt: std.time.DateTime = std.time.at_offset(ts, CASABLANCA_OFFSET)
+    std.time.format_date(dt.date)
+}
+
+/// تسمية شهر/سنة عربية: "غشت 2026".
+pub fn month_label(move ym: str) -> str {
+    // ym بصيغة YYYY-MM
+    let parts: std.Vec<str> = ym.split("-")
+    if parts.len() < 2 {
+        return ym
+    }
+    let year: str = parts.get(0) ?? "????"
+    let mon: u32 = (std.num.parse_u64(parts.get(1) ?? "1") ?? 1).to_u32()
+    "${ar_month_short(mon)} $year"
+}
+
+// ── المال ──
+
+/// تنسيق مبلغ بالسنتيمات إلى نص عربي بفواصل، مثل 1,234.56 (fmtMAD في الأصل).
+pub fn fmt_mad(cents: i64) -> str {
+    let sign: str = if cents < 0 { "-" } else { "" }
+    let abs: i64 = if cents < 0 { -cents } else { cents }
+    let whole: i64 = abs / 100
+    let frac: i64 = abs % 100
+    let whole_txt: str = group_thousands(mut whole)
+    if frac == 0 {
+        "$sign$whole_txt"
+    } else {
+        "$sign$whole_txt.${p2_frac(frac)}"
+    }
+}
+
+fn p2_frac(v: i64) -> str {
+    if v < 10 {
+        "0$v"
+    } else {
+        "$v"
+    }
+}
+
+fn group_thousands(mut v: i64) -> str {
+    if v == 0 {
+        return "0"
+    }
+    let groups: std.Vec<str> = std.Vec.new()
+    while v > 0 {
+        let part: i64 = v % 1000
+        let head: i64 = v / 1000
+        if head == 0 {
+            groups.push("$part")
+        } else if part < 10 {
+            groups.push("00$part")
+        } else if part < 100 {
+            groups.push("0$part")
+        } else {
+            groups.push("$part")
+        }
+        v = head
+    }
+    let out: str = ""
+    let n: u64 = groups.len()
+    let i: u64 = n
+    while i > 0 {
+        i -= 1
+        out.push(groups.get(i) ?? "")
+        if i > 0 {
+            out.push(",")
+        }
+    }
+    out
+}
+
+/// تنسيق مختصر للمحاور: 1.2M / 340K / 12.5K (fmtAxis في الأصل).
+pub fn fmt_axis(cents: i64) -> str {
+    let abs: i64 = if cents < 0 { -cents } else { cents }
+    let units: f64 = abs.to_f64() / 100.0
+    let sign: str = if cents < 0 { "-" } else { "" }
+    if units >= 1000000.0 {
+        let v: f64 = units / 1000000.0
+        "$sign${trim_dec(v)}M"
+    } else if units >= 1000.0 {
+        let v: f64 = units / 1000.0
+        "$sign${trim_dec(v)}K"
+    } else {
+        "$sign${trim_dec(units)}"
+    }
+}
+
+fn trim_dec(v: f64) -> str {
+    let r: i64 = (v * 10.0 + 0.000001).to_i64()
+    if r % 10 == 0 {
+        let w: i64 = r / 10
+        "$w"
+    } else {
+        let w: i64 = r / 10
+        let f: i64 = r % 10
+        "$w.$f"
+    }
+}
+
+/// نسبة مئوية بنص عربي مثل 84.3% (fmtPct في الأصل).
+pub fn fmt_pct(v: f64) -> str {
+    let r: i64 = (v * 10.0 + 0.5).to_i64()
+    if r % 10 == 0 {
+        let w: i64 = r / 10
+        "$w%"
+    } else {
+        let w: i64 = r / 10
+        let f: i64 = r % 10
+        "$w.$f%"
+    }
+}
+
+/// تحويل نص مبلغ إلى سنتيمات (يقبل 12 / 12.5 / 12,50.25).
+pub fn parse_cents(raw: str) -> Option<i64> {
+    let s: str = raw.trim().replace(",", "")
+    if s.len() == 0 {
+        return .None
+    }
+    let v: f64 = std.num.parse_f64(s) catch {
+        std.Malformed { .. } => return .None,
+    }
+    if v >= 92233720368547758.0 || v <= -92233720368547758.0 {
+        return .None
+    }
+    let cents: f64 = v * 100.0
+    if cents >= 0.0 {
+        .Some((cents + 0.5).to_i64())
+    } else {
+        .Some((cents - 0.5).to_i64())
+    }
+}
+
+// ── الاستعلامات ──
+
+/// قراءة معامل نصي من query string.
+pub fn q_param(q: str, key: str) -> str {
+    try {
+        std.url.query_param(q, key)?
+    } catch {
+        std.NotFound {} => ""
+        std.Malformed { .. } => ""
+    }
+}
+
+/// قراءة رقم من query string.
+pub fn q_param_u64(q: str, key: str) -> u64 {
+    let raw: str = q_param(q, key)
+    std.num.parse_u64(raw) ?? 0
+}
+
+/// ترميز نص للإدراج في JSON (بدون std.Json للنصوص الحرة).
+pub fn json_escape(mut out: str, s: str) {
+    for i in 0..s.len() {
+        let c: u8 = s.byte(i)
+        match c {
+            34 => out.push("\\\"")
+            92 => out.push("\\\\")
+            10 => out.push("\\n")
+            13 => out.push("\\r")
+            9 => out.push("\\t")
+            _ => {
+                if c < 32 {
+                    out.push("\\u")
+                    out.push(hex_digit((c >> 12) & 0x0F))
+                    out.push(hex_digit((c >> 8) & 0x0F))
+                    out.push(hex_digit((c >> 4) & 0x0F))
+                    out.push(hex_digit(c & 0x0F))
+                } else {
+                    std.text.push_u64(mut out, c.to_u64())
+                }
+            }
+        }
+    }
+}
+
+/// التحقق من صحة بريد إلكتروني بشكل مبسط.
+pub fn valid_email(s: str) -> bool {
+    let at: u64 = s.find("@") catch { std.NotFound {} => return false }
+    if at == 0 || s.len() < at + 5 {
+        return false
+    }
+    let after: str = s[at + 1..s.len()]
+    let dot: u64 = after.find(".") catch { std.NotFound {} => return false }
+    dot >= 1 && dot + 2 <= after.len()
+}

@@ -1,0 +1,65 @@
+namespace trackflow
+
+test "uuid_v4 يولّد شكلاً صحيحاً" {
+    provide { std.sys.Random.Fixed } {
+        let id: str = uuid_v4()?
+        assert id.len() == 36
+        assert id.byte(8) == '-'
+        assert id.byte(13) == '-'
+        assert id.byte(14) == '4'
+        assert id.byte(18) == '-'
+        assert id.byte(19) == '8' || id.byte(19) == '9' || id.byte(19) == 'a' || id.byte(19) == 'b'
+        assert id.byte(23) == '-'
+    }
+}
+
+test "fmt_mad ينسق المبالغ" {
+    assert fmt_mad(0) == "0"
+    assert fmt_mad(1250) == "12.50"
+    assert fmt_mad(123456789) == "1,234,567.89"
+    assert fmt_mad(-5) == "-0.05"
+    assert fmt_mad(100000) == "1,000"
+    assert fmt_mad(1005) == "10.05"
+}
+
+test "fmt_pct ينسق النسب" {
+    assert fmt_pct(80.0) == "80%"
+    assert fmt_pct(84.34) == "84.3%"
+    assert fmt_pct(100.0) == "100%"
+}
+
+test "fmt_axis يختصر المحاور" {
+    assert fmt_axis(1200000) == "12K"
+    assert fmt_axis(120000000) == "1.2M"
+    assert fmt_axis(500) == "5"
+}
+
+test "parse_cents يحول النصوص" {
+    let a: i64 = parse_cents("12") ?? 0
+    let b: i64 = parse_cents("12.5") ?? 0
+    let c: i64 = parse_cents("1,000.25") ?? 0
+    let d: i64 = parse_cents("") ?? -1
+    let e: i64 = parse_cents("abc") ?? -1
+    assert a == 1200
+    assert b == 1250
+    assert c == 100025
+    assert d == -1
+    assert e == -1
+}
+
+test "ar_month_short يعطي كل الأشهر" {
+    assert ar_month_short(1) == "ينا"
+    assert ar_month_short(8) == "غشت"
+    assert ar_month_short(12) == "دجن"
+}
+
+test "month_label ينسق السنة والشهر" {
+    assert month_label("2026-08") == "غشت 2026"
+    assert month_label("2026-12") == "دجن 2026"
+}
+
+test "valid_email يتحقق من البريد" {
+    assert valid_email("user@mail.com")
+    assert !valid_email("no-at-sign")
+    assert !valid_email("a@b")
+}
