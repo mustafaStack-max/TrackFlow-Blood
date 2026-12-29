@@ -430,10 +430,8 @@ pub fn handle_tx_destroy(req: http.Request, ctx: Ctx) -> http.Response needs { s
     back_with_ok(ctx, "/transactions", "تم حذف المعاملة")?
 }
 
-/// فحص تجاوز الميزانيات بعد تغيير معاملة (يُستكمل في مهمة الميزانيات).
-pub fn check_budget_alerts(user_id: i64, category_id: Option<i64>) -> i64 needs { sql.Db } fails { sql.Error } {
-    // placeholder يُستبدل عند بناء صفحة الميزانيات
-    let _ = user_id
-    let _ = category_id
+/// فحص تجاوز الميزانيات بعد تغيير معاملة (CheckBudgetThresholds من الأصل).
+pub fn check_budget_alerts(user_id: i64, category_id: Option<i64>) -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    check_budget_alerts_impl(user_id, category_id)?
     0
 }

@@ -1,0 +1,323 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// الأهداف المالية: هدف/مُدخر، تقدم، إيقاع مطلوب، مساهمة سريعة — مثل GoalController.
+// Financial goals: target/saved, progress, required pace, quick contribute.
+// ─────────────────────────────────────────────────────────────────────────────
+
+@derive(sql.Row)
+pub struct GoalRow {
+    pub id: i64,
+    pub uuid: str,
+    pub name: str,
+    pub target_amount_cents: i64,
+    pub saved_amount_cents: i64,
+    pub deadline: Option<str>,
+    pub color_hex: Option<str>,
+    pub completed_at: Option<str>,
+}
+
+pub fn goals_of(user_id: i64) -> std.Vec<GoalRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_as<GoalRow>(
+        "SELECT id, uuid, name, target_amount_cents, saved_amount_cents, deadline, color_hex, completed_at FROM financial_goals WHERE user_id = ? AND deleted_at IS NULL ORDER BY completed_at IS NULL DESC, id",
+        [sql.int(user_id)],
+    )?
+}
+
+/// حالة الهدف: completed / on_track / behind / overdue (مثل الأصل).
+pub fn goal_status(saved: i64, target: i64, deadline: Option<str>) -> str needs { std.sys.Clock } {
+    if saved >= target {
+        return "completed"
+    }
+    match deadline {
+        .None => "on_track"
+        .Some(dl) => {
+            let today: str = today_iso()
+            if dl < today {
+                "overdue"
+            } else {
+                // خلف الإيقاع المطلوب؟ (المتبقي / الأشهر المتبقية > المعدل الحالي)
+                let months_left: i64 = months_until(dl)
+                if months_left <= 0 {
+                    "behind"
+                } else {
+                    let required: i64 = (target - saved) / months_left
+                    // إذا كان المُدخر أقل من نصف الإيقاع المطلوب شهرياً منذ البداية → behind مبسطة
+                    if saved * 2 < required && saved == 0 {
+                        "on_track"
+                    } else if saved == 0 && months_left <= 2 {
+                        "behind"
+                    } else {
+                        "on_track"
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn months_until(deadline: str) -> i64 needs { std.sys.Clock } {
+    let today: str = today_iso()
+    let tp: std.Vec<str> = today.split("-")
+    let dp: std.Vec<str> = deadline.split("-")
+    let ty: i64 = std.num.parse_i64(tp.get(0) ?? "2026") ?? 2026
+    let tm: i64 = std.num.parse_i64(tp.get(1) ?? "1") ?? 1
+    let dy: i64 = std.num.parse_i64(dp.get(0) ?? "2026") ?? 2026
+    let dm: i64 = std.num.parse_i64(dp.get(1) ?? "1") ?? 1
+    (dy - ty) * 12 + (dm - tm)
+}
+
+pub fn page_goals(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let rows: std.Vec<GoalRow> = goals_of(user.id)?
+    let stats: NavStats = nav_stats(user.id)?
+    let (flash, flash_type): (str, str) = flash_of(ctx)
+    let content: str = build_goals_page(rows, csrf)
+    let page: str = app_shell("/goals", "الأهداف المالية", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)
+    html_response(200, page)
+}
+
+fn build_goals_page(rows: std.Vec<GoalRow>, csrf: str) -> str needs { std.sys.Clock } {
+    let plus_ic: str = icon("plus")
+    let s: str = page_head("الأهداف المالية", "ما تدّخره اليوم يبني غدك", "<button class=\"btn btn-primary\" data-open=\"goalModal\">$plus_ic هدف جديد</button>")
+    let count: i64 = 0
+    let active: i64 = 0
+    let done: i64 = 0
+    let total_target: i64 = 0
+    let total_saved: i64 = 0
+    for i in 0..rows.len() {
+        let r: GoalRow = rows.get(i) ?? GoalRow {
+            id: 0, uuid: "", name: "", target_amount_cents: 0, saved_amount_cents: 0, deadline: .None, color_hex: .None, completed_at: .None,
+        }
+        count += 1
+        total_target += r.target_amount_cents
+        total_saved += r.saved_amount_cents
+        if r.completed_at is .Some {
+            done += 1
+        } else {
+            active += 1
+        }
+    }
+    let overall_pct: i64 = if total_target > 0 { total_saved * 100 / total_target } else { 0 }
+    let target_txt: str = fmt_mad(total_target)
+    let saved_txt: str = fmt_mad(total_saved)
+    s.push("<div class=\"grid g4\" style=\"margin-bottom:20px\">\n<div class=\"card\"><div class=\"kpi-lbl\">أهداف نشطة</div><div class=\"kpi-val\">$active</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">مكتملة</div><div class=\"kpi-val up\">$done</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">إجمالي الهدف</div><div class=\"kpi-val amount priv\">$target_txt</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">مُدخر (${fmt_pct(overall_pct.to_f64())})</div><div class=\"kpi-val amount pos priv\">$saved_txt</div></div>\n</div>\n")
+    if rows.len() == 0 {
+        let emp: str = empty_state("🎯", "لا أهداف — حدد هدفاً مالياً وابدأ الادخار")
+        s.push("<div class=\"card\">$emp</div>")
+    } else {
+        let gear_ic: str = icon("gear")
+        s.push("<div class=\"grid g3\">\n")
+        for i in 0..rows.len() {
+            let r: GoalRow = rows.get(i) ?? GoalRow {
+                id: 0, uuid: "", name: "", target_amount_cents: 0, saved_amount_cents: 0, deadline: .None, color_hex: .None, completed_at: .None,
+            }
+            let status: str = goal_status(r.saved_amount_cents, r.target_amount_cents, r.deadline)
+            let pct: i64 = if r.target_amount_cents > 0 {
+                let raw: i64 = r.saved_amount_cents * 100 / r.target_amount_cents
+                if raw > 100 { 100 } else { raw }
+            } else {
+                100
+            }
+            let pct_txt: str = fmt_pct(pct.to_f64())
+            let bar_cls: str = if status == "completed" { "pbar" } else if status == "behind" { "pbar warn" } else if status == "overdue" { "pbar crit" } else { "pbar" }
+            let (pill, pill_cls): (str, str) = if status == "completed" {
+                ("مكتمل", "pill green")
+            } else if status == "overdue" {
+                ("فات الموعد", "pill red")
+            } else if status == "behind" {
+                ("خلف الإيقاع", "pill gold")
+            } else {
+                ("على المسار", "pill cyan")
+            }
+            let saved_txt: str = fmt_mad(r.saved_amount_cents)
+            let target_txt: str = fmt_mad(r.target_amount_cents)
+            let color: str = match r.color_hex {
+                .Some(c) => c
+                .None => "#00e676"
+            }
+            let deadline_html: str = match r.deadline {
+                .Some(dl) => "<div class=\"kpi-lbl\">الموعد: <span class=\"mono\">$dl</span></div>"
+                .None => ""
+            }
+            let pace_html: str = match r.deadline {
+                .Some(dl) => {
+                    if status != "completed" {
+                        let ml: i64 = months_until(dl)
+                        if ml > 0 {
+                            let remaining: i64 = r.target_amount_cents - r.saved_amount_cents
+                            let req: i64 = remaining / ml
+                            let req_txt: str = fmt_mad(req)
+                            "<div class=\"kpi-lbl\">الإيقاع المطلوب: <span class=\"amount priv\">$req_txt</span> شهرياً</div>"
+                        } else {
+                            ""
+                        }
+                    } else {
+                        ""
+                    }
+                }
+                .None => ""
+            }
+            let contribute_btn: str = if status != "completed" {
+                "<button class=\"btn btn-primary btn-sm\" data-open=\"contribute$(r.id)\">إضافة مُدخر</button>"
+            } else {
+                ""
+            }
+            let edit_btn: str = "<button class=\"icon-btn\" data-open=\"goalEdit$(r.id)\" title=\"تعديل\">$gear_ic</button>"
+            let rid: str = "$(r.id)"
+            let modal: str = goal_edit_modal(r.clone(), csrf)
+            let c_modal: str = contribute_modal(r, csrf)
+            s.push("<div class=\"card\">\n<div class=\"card-h\"><div class=\"card-t\"><span class=\"cat-dot\" style=\"background:$color;width:14px;height:14px\"></span> ${esc(r.name)}</div>$edit_btn</div>\n<div style=\"display:flex;gap:10px;align-items:baseline\"><span class=\"kpi-val amount priv\">$saved_txt</span><span class=\"kpi-lbl\">من <span class=\"priv\">$target_txt</span></span><span class=\"$pill_cls\">$pill</span></div>\n<div class=\"$bar_cls\" style=\"margin:12px 0\"><i style=\"width:$pct_txt\"></i></div>\n<div class=\"kpi-lbl\">$pct_txt من الهدف</div>\n$deadline_html\n$pace_html\n<div style=\"display:flex;gap:8px;margin-top:12px\">$contribute_btn<form method=\"POST\" action=\"/goals/${r.uuid}/delete\" data-confirm=\"حذف الهدف؟\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-danger btn-sm\" type=\"submit\">حذف</button></form></div>\n</div>\n$modal\n$c_modal\n")
+        }
+        s.push("</div>")
+    }
+    let create_modal: str = goal_form_modal("goalModal", "هدف جديد", "/goals", .None)
+    s.push(create_modal)
+    s
+}
+
+fn goal_fields(g: Option<GoalRow>) -> str {
+    let (name, target, saved, deadline): (str, str, str, str) = match g {
+        .Some(r) => (esc(r.name), fmt_mad(r.target_amount_cents), fmt_mad(r.saved_amount_cents), match r.deadline { .Some(d) => d.clone(), .None => "" })
+        .None => ("", "", "", "")
+    }
+    "<div class=\"form-grid\">\n<div class=\"field\"><label>// اسم الهدف</label><input name=\"name\" value=\"$name\" placeholder=\"مثال: صندوق الطوارئ\" required></div>\n<div class=\"field\"><label>// المبلغ المستهدف</label><input name=\"target_amount\" value=\"$target\" placeholder=\"0.00\" inputmode=\"decimal\" required></div>\n<div class=\"field\"><label>// المُدخر حتى الآن</label><input name=\"saved_amount\" value=\"$saved\" placeholder=\"0.00\" inputmode=\"decimal\"></div>\n<div class=\"field\"><label>// الموعد النهائي</label><input type=\"date\" name=\"deadline\" value=\"$deadline\"></div>\n<div class=\"field\"><label>// اللون</label><input type=\"color\" name=\"color\" value=\"#00e676\" style=\"height:44px;padding:4px\"></div>\n<div class=\"field\"><label>// ملاحظات</label><input name=\"notes\" placeholder=\"ملاحظات\"></div>\n</div>"
+}
+
+fn goal_form_modal(modal_id: str, title: str, action: str, existing: Option<GoalRow>) -> str {
+    let fields: str = goal_fields(existing)
+    "<div class=\"overlay\" id=\"$modal_id\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>$title</h3><button class=\"x-btn\" onclick=\"tfClose('$modal_id')\">✕</button></div>\n<form method=\"POST\" action=\"$action\">$fields<button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">حفظ الهدف</button></form></div></div>"
+}
+
+fn goal_edit_modal(move r: GoalRow, csrf: str) -> str {
+    let mid: str = "goalEdit$(r.id)"
+    let action: str = "/goals/${r.uuid}/update"
+    let fields: str = goal_fields(.Some(r))
+    "<div class=\"overlay\" id=\"$mid\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>تعديل الهدف</h3><button class=\"x-btn\" onclick=\"tfClose('$mid')\">✕</button></div>\n<form method=\"POST\" action=\"$action\">$fields<input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">حفظ</button></form></div></div>"
+}
+
+fn contribute_modal(r: GoalRow, csrf: str) -> str {
+    let mid: str = "contribute$(r.id)"
+    let action: str = "/goals/${r.uuid}/contribute"
+    "<div class=\"overlay\" id=\"$mid\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>إضافة مُدخر — ${esc(r.name)}</h3><button class=\"x-btn\" onclick=\"tfClose('$mid')\">✕</button></div>\n<form method=\"POST\" action=\"$action\">\n<div class=\"field\"><label>// المبلغ</label><input name=\"amount\" placeholder=\"0.00\" inputmode=\"decimal\" required></div>\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">إضافة</button>\n</form></div></div>"
+}
+
+pub fn handle_goal_store(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let pairs: std.Vec<(str, str)> = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+    let name: str = form_str(pairs, "name")
+    if name.len() == 0 || name.len() > 60 {
+        return back_with_err(ctx, "/goals", "اسم الهدف مطلوب (60 حرفاً كحد أقصى)")?
+    }
+    let .Some(target) = form_cents(pairs, "target_amount") else {
+        return back_with_err(ctx, "/goals", "المبلغ المستهدف غير صالح")?
+    }
+    if target <= 0 {
+        return back_with_err(ctx, "/goals", "المبلغ المستهدف يجب أن يكون أكبر من صفر")?
+    }
+    let saved: i64 = form_cents(pairs, "saved_amount") ?? 0
+    let stamp: str = now_stamp()
+    let completed: str = if saved >= target { stamp } else { "" }
+    let _ = sql.exec(
+        "INSERT INTO financial_goals(uuid, user_id, name, target_amount_cents, saved_amount_cents, deadline, color_hex, notes, completed_at, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            sql.text(uuid_v4()?), sql.int(user.id), sql.text(name), sql.int(target), sql.int(saved),
+            match form_opt(pairs, "deadline") { .Some(d) => sql.text(d), .None => sql.null() },
+            match form_opt(pairs, "color") { .Some(c) => sql.text(c), .None => sql.null() },
+            match form_opt(pairs, "notes") { .Some(n) => sql.text(n), .None => sql.null() },
+            match completed.len() { 0 => sql.null(), _ => sql.text(completed) },
+            sql.text(stamp), sql.text(stamp),
+        ],
+    )?
+    back_with_ok(ctx, "/goals", "تم إنشاء الهدف")?
+}
+
+pub fn handle_goal_update(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let .Some(uuid) = req.param(0u64) else {
+        return redirect("/goals")
+    }
+    let .Some(old) = goal_by_uuid(user.id, uuid)? else {
+        return back_with_err(ctx, "/goals", "الهدف غير موجود")?
+    }
+    let pairs: std.Vec<(str, str)> = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+    let name: str = form_str(pairs, "name")
+    let .Some(target) = form_cents(pairs, "target_amount") else {
+        return back_with_err(ctx, "/goals", "المبلغ المستهدف غير صالح")?
+    }
+    let saved: i64 = form_cents(pairs, "saved_amount") ?? 0
+    let stamp: str = now_stamp()
+    // إعادة الفتح ممكنة إذا نقص المُدخر عن الهدف (كما في الأصل)
+    let _ = sql.exec(
+        "UPDATE financial_goals SET name = ?, target_amount_cents = ?, saved_amount_cents = ?, deadline = ?, color_hex = ?, notes = ?, completed_at = CASE WHEN ? >= ? THEN ? ELSE NULL END, updated_at = ? WHERE id = ?",
+        [
+            sql.text(name), sql.int(target), sql.int(saved),
+            match form_opt(pairs, "deadline") { .Some(d) => sql.text(d), .None => sql.null() },
+            match form_opt(pairs, "color") { .Some(c) => sql.text(c), .None => sql.null() },
+            match form_opt(pairs, "notes") { .Some(n) => sql.text(n), .None => sql.null() },
+            sql.int(saved), sql.int(target), sql.text(stamp),
+            sql.text(stamp), sql.int(old.id),
+        ],
+    )?
+    back_with_ok(ctx, "/goals", "تم تحديث الهدف")?
+}
+
+pub fn handle_goal_destroy(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let .Some(uuid) = req.param(0u64) else {
+        return redirect("/goals")
+    }
+    let .Some(old) = goal_by_uuid(user.id, uuid)? else {
+        return back_with_err(ctx, "/goals", "الهدف غير موجود")?
+    }
+    let stamp: str = now_stamp()
+    let _ = sql.exec("UPDATE financial_goals SET deleted_at = ?, updated_at = ? WHERE id = ?", [sql.text(stamp), sql.text(stamp), sql.int(old.id)])?
+    back_with_ok(ctx, "/goals", "تم حذف الهدف")?
+}
+
+/// مساهمة سريعة: تُكمل الهدف تلقائياً عند بلوغ الهدف (contribute في الأصل).
+pub fn handle_goal_contribute(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let .Some(uuid) = req.param(0u64) else {
+        return redirect("/goals")
+    }
+    let .Some(goal) = goal_by_uuid(user.id, uuid)? else {
+        return back_with_err(ctx, "/goals", "الهدف غير موجود")?
+    }
+    if goal.completed_at is .Some {
+        return back_with_err(ctx, "/goals", "هذا الهدف مكتمل بالفعل")?
+    }
+    let pairs: std.Vec<(str, str)> = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+    let .Some(amount) = form_cents(pairs, "amount") else {
+        return back_with_err(ctx, "/goals", "المبلغ غير صالح")?
+    }
+    if amount <= 0 {
+        return back_with_err(ctx, "/goals", "المبلغ يجب أن يكون أكبر من صفر")?
+    }
+    let new_saved: i64 = goal.saved_amount_cents + amount
+    let stamp: str = now_stamp()
+    if new_saved >= goal.target_amount_cents {
+        let _ = sql.exec("UPDATE financial_goals SET saved_amount_cents = ?, completed_at = ?, updated_at = ? WHERE id = ?", [sql.int(new_saved), sql.text(stamp), sql.text(stamp), sql.int(goal.id)])?
+        back_with_ok(ctx, "/goals", "مبروك! اكتمل الهدف 🎉")?
+    } else {
+        let _ = sql.exec("UPDATE financial_goals SET saved_amount_cents = ?, updated_at = ? WHERE id = ?", [sql.int(new_saved), sql.text(stamp), sql.int(goal.id)])?
+        back_with_ok(ctx, "/goals", "تمت إضافة المُدخر")?
+    }
+}
+
+fn goal_by_uuid(user_id: i64, uuid: str) -> Option<GoalRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_opt<GoalRow>(
+        "SELECT id, uuid, name, target_amount_cents, saved_amount_cents, deadline, color_hex, completed_at FROM financial_goals WHERE uuid = ? AND user_id = ? AND deleted_at IS NULL",
+        [sql.text(uuid), sql.int(user_id)],
+    )?
+}

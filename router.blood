@@ -182,6 +182,106 @@ fn dispatch(req: http.Request, ctx: Ctx) -> http.Response
             }
             handle_category_destroy(req, ctx)?
         }
+        24u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            let csrf: str = csrf_of(ctx)
+            page_budgets(q, ctx, csrf)?
+        }
+        25u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_budget_store(req, ctx)?
+        }
+        26u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_budget_update(req, ctx)?
+        }
+        150u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_budget_destroy(req, ctx)?
+        }
+        28u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_budget_suggest(req, ctx)?
+        }
+        29u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            let csrf: str = csrf_of(ctx)
+            page_goals(q, ctx, csrf)?
+        }
+        30u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_goal_store(req, ctx)?
+        }
+        31u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_goal_update(req, ctx)?
+        }
+        160u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_goal_destroy(req, ctx)?
+        }
+        33u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_goal_contribute(req, ctx)?
+        }
+        34u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            let csrf: str = csrf_of(ctx)
+            page_recurring(q, ctx, csrf)?
+        }
+        35u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_rule_store(req, ctx)?
+        }
+        38u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_rule_toggle(req, ctx)?
+        }
+        41u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_occurrence_approve(req, ctx)?
+        }
+        42u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_occurrence_skip(req, ctx)?
+        }
+        64u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            let n: i64 = generate_occurrences(today_iso())?
+            back_with_ok(ctx, "/recurring", "محرك التوليد: $n معاملة مُنشأة")?
+        }
         62u32 => http.Response.text(200, APP_CSS.clone()).with_content_type("text/css; charset=utf-8")
         63u32 => http.Response.text(200, APP_JS.clone()).with_content_type("application/javascript; charset=utf-8")
         _ => not_found(ctx),
@@ -235,6 +335,22 @@ pub layer TrackApp: http.App
         b.add_endpoint(http.post_route("/categories"), 21u32)?
         b.add_endpoint(http.post_route("/categories/{id}/update"), 22u32)?
         b.add_endpoint(http.post_route("/categories/{id}/delete"), 140u32)?
+        b.add_endpoint(http.get_route("/budgets"), 24u32)?
+        b.add_endpoint(http.post_route("/budgets"), 25u32)?
+        b.add_endpoint(http.post_route("/budgets/{uuid}/update"), 26u32)?
+        b.add_endpoint(http.post_route("/budgets/{uuid}/delete"), 150u32)?
+        b.add_endpoint(http.get_route("/budgets/suggest"), 28u32)?
+        b.add_endpoint(http.get_route("/goals"), 29u32)?
+        b.add_endpoint(http.post_route("/goals"), 30u32)?
+        b.add_endpoint(http.post_route("/goals/{uuid}/update"), 31u32)?
+        b.add_endpoint(http.post_route("/goals/{uuid}/delete"), 160u32)?
+        b.add_endpoint(http.post_route("/goals/{uuid}/contribute"), 33u32)?
+        b.add_endpoint(http.get_route("/recurring"), 34u32)?
+        b.add_endpoint(http.post_route("/recurring"), 35u32)?
+        b.add_endpoint(http.post_route("/recurring/{uuid}/toggle"), 38u32)?
+        b.add_endpoint(http.post_route("/recurring-occurrences/{id}/approve"), 41u32)?
+        b.add_endpoint(http.post_route("/recurring-occurrences/{id}/skip"), 42u32)?
+        b.add_endpoint(http.post_route("/recurring/generate"), 64u32)?
         b.add_endpoint(http.get_route("/assets/app.css"), 62u32)?
         b.add_endpoint(http.get_route("/assets/app.js"), 63u32)?
     }

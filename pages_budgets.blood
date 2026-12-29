@@ -1,0 +1,566 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// الميزانيات: سقوف إنفاق بعتبات تحذير/خطر، ترحيل، تنبيهات، ومقترح ذكي.
+// Budgets: spending caps with warn/critical thresholds, rollover,
+// BudgetAlert notifications (once per period per level), smart suggest.
+// ─────────────────────────────────────────────────────────────────────────────
+
+@derive(sql.Row)
+pub struct BudgetRow {
+    pub id: i64,
+    pub uuid: str,
+    pub category_id: Option<i64>,
+    pub category_name: str,
+    pub amount_cents: i64,
+    pub period: str,
+    pub rollover_enabled: i64,
+    pub warn_pct: i64,
+    pub critical_pct: i64,
+    pub is_active: i64,
+}
+
+pub fn budgets_of(user_id: i64, month_anchor: str) -> std.Vec<BudgetRow> needs { sql.Db } fails { sql.Error } {
+    let _ = month_anchor
+    sql.query_as<BudgetRow>(
+        "SELECT b.id, b.uuid, b.category_id, COALESCE(c.name, 'ميزانية شاملة') AS category_name, b.amount_cents, b.period, b.rollover_enabled, CAST(b.warn_pct AS INTEGER) AS warn_pct, CAST(b.critical_pct AS INTEGER) AS critical_pct, b.is_active FROM budgets b LEFT JOIN categories c ON b.category_id = c.id WHERE b.user_id = ? AND b.deleted_at IS NULL ORDER BY c.name IS NULL DESC, c.name",
+        [sql.int(user_id)],
+    )?
+}
+
+pub fn page_budgets(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let month: str = q_param(q, "month")
+    let year: i32 = now_year()
+    let mon: str = p2(now_month())
+    let anchor: str = if month.len() == 7 { month } else { "$year-$mon" }
+    let rows: std.Vec<BudgetRow> = budgets_of(user.id, anchor)?
+    let cats: std.Vec<CategoryRow> = categories_of(user.id)?
+    let stats: NavStats = nav_stats(user.id)?
+    let (flash, flash_type): (str, str) = flash_of(ctx)
+    let content: str = build_budgets_page(rows, cats, user.id, anchor, csrf)?
+    let page: str = app_shell("/budgets", "الميزانيات", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)
+    html_response(200, page)
+}
+
+/// إطار الفترة الحالية: بداية/نهاية/أيام متبقية (شهري/أسبوعي/سنوي).
+pub struct PeriodWindow {
+    pub start: str,
+    pub end: str,
+    pub days_left: i64,
+    pub length_days: i64,
+}
+
+pub fn period_window(period: str) -> PeriodWindow needs { std.sys.Clock } {
+    let today: str = today_iso()
+    let parts: std.Vec<str> = today.split("-")
+    let y: i32 = (std.num.parse_i64(parts.get(0) ?? "2026") ?? 2026).to_i32()
+    let m: u32 = (std.num.parse_u64(parts.get(1) ?? "1") ?? 1).to_u32()
+    let d: u32 = (std.num.parse_u64(parts.get(2) ?? "1") ?? 1).to_u32()
+    let cur: std.time.Date = safe_date(y, m, d) ?? std.time.Date { year: 2026, month: 1, day: 1 }
+    if period == "weekly" {
+        // بداية الأسبوع: الاثنين (أو من تاريخ أول الأسبوع عبر طرح أيام الأسبوع)
+        let weekday: i64 = std.time.days_from_civil(cur) % 7
+        let shift: i64 = (weekday + 6) % 7
+        let start_d: std.time.Date = std.time.add_days(cur, -shift)
+        let end_d: std.time.Date = std.time.add_days(start_d, 6)
+        PeriodWindow {
+            start: std.time.format_date(start_d),
+            end: std.time.format_date(end_d),
+            days_left: 7 - shift,
+            length_days: 7,
+        }
+    } else if period == "yearly" {
+        let start: str = "$y-01-01"
+        let end: str = "$y-12-31"
+        let start_d: std.time.Date = safe_date(y, 1, 1) ?? std.time.Date { year: 2026, month: 1, day: 1 }
+        let end_d: std.time.Date = safe_date(y, 12, 31) ?? std.time.Date { year: 2026, month: 12, day: 31 }
+        let total: i64 = std.time.days_from_civil(end_d) - std.time.days_from_civil(start_d) + 1
+        let passed: i64 = std.time.days_from_civil(cur) - std.time.days_from_civil(start_d)
+        PeriodWindow { start, end, days_left: total - passed, length_days: total }
+    } else {
+        let dim: u32 = std.time.days_in_month(y, std.time.Month.check(m.to_u8()) ?? std.time.Month(1)).to_u32()
+        let m2: str = p2(m)
+        let start: str = "$y-$m2-01"
+        let m3: str = p2(m)
+        let dim2: str = p2(dim)
+        let end: str = "$y-$m3-$dim2"
+        PeriodWindow { start, end, days_left: dim.to_i64() - d.to_i64() + 1, length_days: dim.to_i64() }
+    }
+}
+
+/// الإنفاق ضمن الفترة لميزانية (تصنيف محدد أو شاملة).
+pub fn budget_spent(user_id: i64, category_id: Option<i64>, start: str, end: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    match category_id {
+        .Some(cid) => sql.scalar<i64>(
+            "SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE user_id = ? AND category_id = ? AND type = 'expense' AND deleted_at IS NULL AND transaction_date >= ? AND transaction_date <= ?",
+            [sql.int(user_id), sql.int(cid), sql.text(start), sql.text(end)],
+        )?
+        .None => sql.scalar<i64>(
+            "SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE user_id = ? AND type = 'expense' AND deleted_at IS NULL AND transaction_date >= ? AND transaction_date <= ?",
+            [sql.int(user_id), sql.text(start), sql.text(end)],
+        )?
+    }
+}
+
+/// المتبقي من الفترة السابقة (سقف الترحيل = المبلغ الأساسي).
+fn rollover_leftover(user_id: i64, category_id: Option<i64>, period: str, amount_cents: i64, cur_start: str) -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    // نافذة الفترة السابقة
+    let today: str = today_iso()
+    let parts: std.Vec<str> = today.split("-")
+    let y: i32 = (std.num.parse_i64(parts.get(0) ?? "2026") ?? 2026).to_i32()
+    let m: u32 = (std.num.parse_u64(parts.get(1) ?? "1") ?? 1).to_u32()
+    let d: u32 = (std.num.parse_u64(parts.get(2) ?? "1") ?? 1).to_u32()
+    let cur: std.time.Date = safe_date(y, m, d) ?? std.time.Date { year: 2026, month: 1, day: 1 }
+    let (prev_start_d, prev_end_d): (std.time.Date, std.time.Date) = if period == "weekly" {
+        let weekday: i64 = std.time.days_from_civil(cur) % 7
+        let shift: i64 = (weekday + 6) % 7
+        let start_d: std.time.Date = std.time.add_days(cur, -shift - 7)
+        (start_d, std.time.add_days(start_d, 6))
+    } else if period == "yearly" {
+        let s: std.time.Date = safe_date(y - 1, 1, 1) ?? std.time.Date { year: 2025, month: 1, day: 1 }
+        let e: std.time.Date = safe_date(y - 1, 12, 31) ?? std.time.Date { year: 2025, month: 12, day: 31 }
+        (s, e)
+    } else {
+        let pm: u32 = if m == 1 { 12 } else { m - 1 }
+        let py: i32 = if m == 1 { y - 1 } else { y }
+        let (dim2, start_d, end_d): (std.time.Date, std.time.Date, std.time.Date) = prev_month_dates(py, pm)
+        let _ = dim2
+        (start_d, end_d)
+    }
+    let _ = cur_start
+    let prev_spent: i64 = budget_spent(user_id, category_id, std.time.format_date(prev_start_d), std.time.format_date(prev_end_d))?
+    let leftover: i64 = amount_cents - prev_spent
+    if leftover > 0 {
+        if leftover > amount_cents { amount_cents } else { leftover }
+    } else {
+        0
+    }
+}
+
+/// حالة الميزانية: ok / warning / exceeded (مثل BudgetController).
+pub fn budget_status(spent: i64, allowance: i64, warn_pct: i64, critical_pct: i64) -> str {
+    if allowance <= 0 {
+        return "exceeded"
+    }
+    let pct: i64 = spent * 100 / allowance
+    if pct >= critical_pct {
+        "exceeded"
+    } else if pct >= warn_pct {
+        "warning"
+    } else {
+        "ok"
+    }
+}
+
+fn build_budgets_page(rows: std.Vec<BudgetRow>, cats: std.Vec<CategoryRow>, user_id: i64, anchor: str, csrf: str) -> str
+    needs { sql.Db, std.sys.Clock }
+    fails { sql.Error }
+{
+    let plus_ic: str = icon("plus")
+    let anchor_lbl: str = month_label(anchor.clone())
+    let prev_m: str = prev_month(anchor)
+    let next_m: str = next_month(anchor)
+    let s: str = page_head("الميزانيات", "سقوف إنفاقك لفترة $anchor_lbl", "<button class=\"btn btn-primary\" data-open=\"budModal\">$plus_ic ميزانية جديدة</button><a class=\"btn\" href=\"/budgets?month=$prev_m\">الشهر السابق</a><a class=\"btn\" href=\"/budgets?month=$next_m\">الشهر التالي</a>")
+    let total_amount: i64 = 0
+    let total_spent: i64 = 0
+    for i in 0..rows.len() {
+        let r: BudgetRow = rows.get(i) ?? BudgetRow {
+            id: 0, uuid: "", category_id: .None, category_name: "", amount_cents: 0, period: "monthly", rollover_enabled: 0, warn_pct: 80, critical_pct: 100, is_active: 1,
+        }
+        total_amount += r.amount_cents
+        let win: PeriodWindow = period_window(r.period)
+        total_spent += budget_spent(user_id, r.category_id, win.start, win.end)?
+    }
+    let total_txt: str = fmt_mad(total_amount)
+    let spent_txt: str = fmt_mad(total_spent)
+    s.push("<div class=\"grid g4\" style=\"margin-bottom:20px\">\n<div class=\"card\"><div class=\"kpi-lbl\">إجمالي السقوف</div><div class=\"kpi-val amount priv\">$total_txt</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">المصروف ضمنها</div><div class=\"kpi-val amount neg priv\">$spent_txt</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">عدد الميزانيات</div><div class=\"kpi-val\">${rows.len()}</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">الفترة</div><div class=\"kpi-val\" style=\"font-size:1rem\">$anchor_lbl</div></div>\n</div>\n")
+    if rows.len() == 0 {
+        let emp: str = empty_state("🎯", "لا ميزانيات — ضع سقفاً لإنفاقك وابدأ الانضباط")
+        s.push("<div class=\"card\">$emp</div>")
+    } else {
+        let gear_ic: str = icon("gear")
+        s.push("<div class=\"grid g2\">\n")
+        for i in 0..rows.len() {
+            let r: BudgetRow = rows.get(i) ?? BudgetRow {
+                id: 0, uuid: "", category_id: .None, category_name: "", amount_cents: 0, period: "monthly", rollover_enabled: 0, warn_pct: 80, critical_pct: 100, is_active: 1,
+            }
+            let win: PeriodWindow = period_window(r.period)
+            let spent: i64 = budget_spent(user_id, r.category_id, win.start, win.end)?
+            let allowance: i64 = r.amount_cents
+            if r.rollover_enabled == 1 {
+                allowance += rollover_leftover(user_id, r.category_id, r.period, r.amount_cents, win.start)?
+            }
+            let status: str = budget_status(spent, allowance, r.warn_pct, r.critical_pct)
+            let remaining: i64 = allowance - spent
+            let pct: i64 = if allowance > 0 { spent * 100 / allowance } else { 100 }
+            let pct_txt: str = fmt_pct(pct.to_f64())
+            let bar_cls: str = if status == "exceeded" { "pbar crit" } else if status == "warning" { "pbar warn" } else { "pbar" }
+            let status_pill: str = if status == "exceeded" { "<span class=\"pill red\">تجاوزت الحد</span>" } else if status == "warning" { "<span class=\"pill gold\">اقتربت من الحد</span>" } else { "<span class=\"pill green\">تحت السيطرة</span>" }
+            let remaining_txt: str = fmt_mad(remaining)
+            let spent_txt2: str = fmt_mad(spent)
+            let allowance_txt: str = fmt_mad(allowance)
+            let period_lbl: str = if r.period == "weekly" { "أسبوعية" } else if r.period == "yearly" { "سنوية" } else { "شهرية" }
+            // توقع نهاية الفترة
+            let projection: str = ""
+            if win.days_left > 0 && win.length_days > 0 && spent > 0 {
+                let daily: i64 = spent / (win.length_days - win.days_left + 1)
+                let projected: i64 = daily * win.length_days
+                let proj_txt: str = fmt_mad(projected)
+                projection = "<div class=\"kpi-lbl\">متوقع بنهاية الفترة: <span class=\"mono priv\">$proj_txt</span> د.م.</div>"
+            }
+            let overrun: str = if status == "exceeded" {
+                "<div class=\"kpi-lbl down\">تجاوزت الحد بالفعل</div>"
+            } else {
+                projection
+            }
+            let ro_pill: str = if r.rollover_enabled == 1 { "<span class=\"pill cyan\">ترحيل</span>" } else { "" }
+            let rid: str = "$(r.id)"
+            let edit_btn: str = "<button class=\"icon-btn\" data-open=\"budEdit$rid\" title=\"تعديل\">$gear_ic</button>"
+            let modal: str = budget_edit_modal(r, cats, csrf)
+            s.push("<div class=\"card\">\n<div class=\"card-h\"><div class=\"card-t\">${esc(r.category_name)} $ro_pill</div>$edit_btn</div>\n<div style=\"display:flex;gap:10px;align-items:baseline;flex-wrap:wrap\"><span class=\"kpi-val amount priv\">$spent_txt2</span><span class=\"kpi-lbl\">من <span class=\"priv\">$allowance_txt</span> · $period_lbl</span>$status_pill</div>\n<div class=\"$bar_cls\" style=\"margin:12px 0\"><i style=\"width:$pct_txt\"></i></div>\n<div class=\"kpi-lbl\">المتبقي: <span class=\"amount priv\">$remaining_txt</span> · $pct_txt من السقف · متبقٍ ${win.days_left} يوم</div>\n$overrun\n<form method=\"POST\" action=\"/budgets/${r.uuid}/delete\" data-confirm=\"حذف الميزانية؟\" style=\"margin-top:10px\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-danger btn-sm\" type=\"submit\">حذف</button></form>\n</div>\n$modal\n")
+        }
+        s.push("</div>")
+    }
+    let create_modal: str = budget_form_modal("budModal", "ميزانية جديدة", "/budgets", .None, cats, csrf)
+    s.push(create_modal)
+    s
+}
+
+fn prev_month(ym: str) -> str {
+    let parts: std.Vec<str> = ym.split("-")
+    let y: i32 = (std.num.parse_i64(parts.get(0) ?? "2026") ?? 2026).to_i32()
+    let m: u32 = (std.num.parse_u64(parts.get(1) ?? "1") ?? 1).to_u32()
+    if m == 1 {
+        "$(y - 1)-12"
+    } else {
+        let pm2: str = p2(m - 1)
+        "$y-$pm2"
+    }
+}
+
+fn next_month(ym: str) -> str {
+    let parts: std.Vec<str> = ym.split("-")
+    let y: i32 = (std.num.parse_i64(parts.get(0) ?? "2026") ?? 2026).to_i32()
+    let m: u32 = (std.num.parse_u64(parts.get(1) ?? "1") ?? 1).to_u32()
+    if m == 12 {
+        "$(y + 1)-01"
+    } else {
+        let nm2: str = p2(m + 1)
+        "$y-$nm2"
+    }
+}
+
+fn budget_fields(b: Option<BudgetRow>, cats: std.Vec<CategoryRow>) -> str {
+    let (amount, period, warn, crit): (str, str, str, str) = match b {
+        .Some(r) => (fmt_mad(r.amount_cents), r.period.clone(), "$(r.warn_pct)", "$(r.critical_pct)")
+        .None => ("", "monthly", "80", "100")
+    }
+    let cat_sel: str = "<option value=\"\">شاملة (كل التصنيفات)</option>"
+    let _ = cat_sel
+    let cat_opts: str = "<option value=\"\">شاملة (كل التصنيفات)</option>"
+    match b {
+        .Some(r) => {
+            match r.category_id {
+                .Some(cid) => {
+                    for i in 0..cats.len() {
+                        let c: CategoryRow = cats.get(i) ?? CategoryRow {
+                            id: 0, name: "", icon: "", color_hex: "", is_system: 0, usage_90d: 0, last_used: "",
+                        }
+                        let mark: str = if c.id == cid { " selected" } else { "" }
+                        cat_opts.push("<option value=\"$(c.id)\"$mark>${esc(c.name)}</option>")
+                    }
+                }
+                .None => {
+                    for i in 0..cats.len() {
+                        let c: CategoryRow = cats.get(i) ?? CategoryRow {
+                            id: 0, name: "", icon: "", color_hex: "", is_system: 0, usage_90d: 0, last_used: "",
+                        }
+                        cat_opts.push("<option value=\"$(c.id)\">${esc(c.name)}</option>")
+                    }
+                }
+            }
+        }
+        .None => {
+            for i in 0..cats.len() {
+                let c: CategoryRow = cats.get(i) ?? CategoryRow {
+                    id: 0, name: "", icon: "", color_hex: "", is_system: 0, usage_90d: 0, last_used: "",
+                }
+                cat_opts.push("<option value=\"$(c.id)\">${esc(c.name)}</option>")
+            }
+        }
+    }
+    let mon_sel: str = if period == "monthly" { " selected" } else { "" }
+    let wk_sel: str = if period == "weekly" { " selected" } else { "" }
+    let yr_sel: str = if period == "yearly" { " selected" } else { "" }
+    let ro_check: str = match b {
+        .Some(r) => if r.rollover_enabled == 1 { " checked" } else { "" }
+        .None => ""
+    }
+    "<div class=\"form-grid\">\n<div class=\"field\"><label>// التصنيف</label><select name=\"category_id\">$cat_opts</select></div>\n<div class=\"field\"><label>// الفترة</label><select name=\"period\"><option value=\"monthly\"$mon_sel>شهرية</option><option value=\"weekly\"$wk_sel>أسبوعية</option><option value=\"yearly\"$yr_sel>سنوية</option></select></div>\n<div class=\"field\"><label>// المبلغ</label><input name=\"amount\" value=\"$amount\" placeholder=\"0.00\" inputmode=\"decimal\" required></div>\n<div class=\"field\"><label>// الاسم (اختياري)</label><input name=\"name\" placeholder=\"مثال: قهوة الشهر\"></div>\n<div class=\"field\"><label>// حد التحذير %</label><input name=\"warn_pct\" value=\"$warn\" inputmode=\"numeric\"></div>\n<div class=\"field\"><label>// حد الخطر %</label><input name=\"critical_pct\" value=\"$crit\" inputmode=\"numeric\"></div>\n</div>\n<div class=\"field\"><label>الترحيل</label><label style=\"display:flex;gap:9px;align-items:center;font-size:.9rem;color:var(--t2)\"><input type=\"checkbox\" name=\"rollover_enabled\" style=\"width:18px;height:18px\"$ro_check> ترحيل المتبقي للفترة القادمة (بحد أقصى المبلغ الأساسي)</label></div>"
+}
+
+fn budget_form_modal(modal_id: str, title: str, action: str, existing: Option<BudgetRow>, cats: std.Vec<CategoryRow>, csrf: str) -> str {
+    let fields: str = budget_fields(existing, cats)
+    let csrf_input: str = if csrf.len() > 0 { "<input type=\"hidden\" name=\"_token\" value=\"$csrf\">" } else { "" }
+    "<div class=\"overlay\" id=\"$modal_id\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>$title</h3><button class=\"x-btn\" onclick=\"tfClose('$modal_id')\">✕</button></div>\n<form method=\"POST\" action=\"$action\">$fields$csrf_input<button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">حفظ الميزانية</button></form></div></div>"
+}
+
+fn budget_edit_modal(r: BudgetRow, cats: std.Vec<CategoryRow>, csrf: str) -> str {
+    let mid: str = "budEdit$(r.id)"
+    let action: str = "/budgets/${r.uuid}/update"
+    budget_form_modal(mid, "تعديل الميزانية", action, .Some(r.clone()), cats, csrf)
+}
+
+pub fn handle_budget_store(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let pairs: std.Vec<(str, str)> = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+    let .Some(amount) = form_cents(pairs, "amount") else {
+        return back_with_err(ctx, "/budgets", "المبلغ غير صالح")?
+    }
+    if amount <= 0 {
+        return back_with_err(ctx, "/budgets", "المبلغ يجب أن يكون أكبر من صفر")?
+    }
+    let period: str = form_str(pairs, "period")
+    if period != "monthly" && period != "weekly" && period != "yearly" {
+        return back_with_err(ctx, "/budgets", "الفترة غير صالحة")?
+    }
+    let category_id: Option<i64> = form_i64(pairs, "category_id")
+    let dup: i64 = match category_id {
+        .Some(cid) => sql.scalar<i64>("SELECT COUNT(*) FROM budgets WHERE user_id = ? AND category_id = ? AND deleted_at IS NULL", [sql.int(user.id), sql.int(cid)])?
+        .None => sql.scalar<i64>("SELECT COUNT(*) FROM budgets WHERE user_id = ? AND category_id IS NULL AND deleted_at IS NULL", [sql.int(user.id)])?
+    }
+    if dup > 0 {
+        return back_with_err(ctx, "/budgets", "توجد ميزانية لهذا التصنيف بالفعل")?
+    }
+    let warn: i64 = form_i64(pairs, "warn_pct") ?? 80
+    let crit: i64 = form_i64(pairs, "critical_pct") ?? 100
+    let ro: i64 = if form_bool(pairs, "rollover_enabled") { 1 } else { 0 }
+    let stamp: str = now_stamp()
+    let _ = sql.exec(
+        "INSERT INTO budgets(uuid, user_id, category_id, name, amount_cents, period, rollover_enabled, warn_pct, critical_pct, is_active, alerted_level, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'none', ?, ?)",
+        [
+            sql.text(uuid_v4()?), sql.int(user.id),
+            match category_id { .Some(c) => sql.int(c), .None => sql.null() },
+            match form_opt(pairs, "name") { .Some(n) => sql.text(n), .None => sql.null() },
+            sql.int(amount), sql.text(period), sql.int(ro),
+            sql.Val.Real(warn.to_f64()), sql.Val.Real(crit.to_f64()),
+            sql.text(stamp), sql.text(stamp),
+        ],
+    )?
+    back_with_ok(ctx, "/budgets", "تم إنشاء الميزانية")?
+}
+
+pub fn handle_budget_update(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let .Some(uuid) = req.param(0u64) else {
+        return redirect("/budgets")
+    }
+    let .Some(old) = budget_by_uuid(user.id, uuid)? else {
+        return back_with_err(ctx, "/budgets", "الميزانية غير موجودة")?
+    }
+    let pairs: std.Vec<(str, str)> = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+    let .Some(amount) = form_cents(pairs, "amount") else {
+        return back_with_err(ctx, "/budgets", "المبلغ غير صالح")?
+    }
+    let period: str = form_str(pairs, "period")
+    let category_id: Option<i64> = form_i64(pairs, "category_id")
+    let warn: i64 = form_i64(pairs, "warn_pct") ?? 80
+    let crit: i64 = form_i64(pairs, "critical_pct") ?? 100
+    let ro: i64 = if form_bool(pairs, "rollover_enabled") { 1 } else { 0 }
+    let active: i64 = if form_bool(pairs, "is_active") { 1 } else { 1 }
+    let stamp: str = now_stamp()
+    let _ = sql.exec(
+        "UPDATE budgets SET category_id = ?, amount_cents = ?, period = ?, rollover_enabled = ?, warn_pct = ?, critical_pct = ?, is_active = ?, alerted_level = 'none', updated_at = ? WHERE id = ?",
+        [
+            match category_id { .Some(c) => sql.int(c), .None => sql.null() },
+            sql.int(amount), sql.text(period), sql.int(ro),
+            sql.Val.Real(warn.to_f64()), sql.Val.Real(crit.to_f64()), sql.int(active),
+            sql.text(stamp), sql.int(old.id),
+        ],
+    )?
+    back_with_ok(ctx, "/budgets", "تم تحديث الميزانية")?
+}
+
+pub fn handle_budget_destroy(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let .Some(uuid) = req.param(0u64) else {
+        return redirect("/budgets")
+    }
+    let .Some(old) = budget_by_uuid(user.id, uuid)? else {
+        return back_with_err(ctx, "/budgets", "الميزانية غير موجودة")?
+    }
+    let stamp: str = now_stamp()
+    let _ = sql.exec("UPDATE budgets SET deleted_at = ?, updated_at = ? WHERE id = ?", [sql.text(stamp), sql.text(stamp), sql.int(old.id)])?
+    back_with_ok(ctx, "/budgets", "تم حذف الميزانية")?
+}
+
+/// منشئ تاريخ آمن: يعيد None عند قيم غير صالحة.
+pub fn safe_date(y: i32, m: u32, d: u32) -> Option<std.time.Date> {
+    let mo: Option<std.time.Month> = std.time.Month.check(m.to_u8())
+    let da: Option<std.time.Day> = std.time.Day.check(d.to_u8())
+    match mo {
+        .Some(mm) => match da {
+            .Some(dd) => try {
+                .Some(std.time.date(y, mm, dd)?)
+            } catch {
+                std.Malformed { .. } => .None
+            }
+            .None => .None
+        }
+        .None => .None
+    }
+}
+
+/// تواريخ بداية/نهاية الشهر السابق مع التحقق من صحة الشهر.
+fn prev_month_dates(py: i32, pm: u32) -> (std.time.Date, std.time.Date, std.time.Date) {
+    match safe_date(py, pm, 1) {
+        .Some(sd) => {
+            let mo: Option<std.time.Month> = std.time.Month.check(pm.to_u8())
+            match mo {
+                .Some(mm) => {
+                    let dim: u32 = std.time.days_in_month(py, mm).to_u32()
+                    match safe_date(py, pm, dim) {
+                        .Some(ed) => (sd, sd, ed)
+                        .None => (sd, sd, sd)
+                    }
+                }
+                .None => (sd, sd, sd)
+            }
+        }
+        .None => {
+            let d1: std.time.Date = std.time.Date { year: 2026, month: 1, day: 1 }
+            (d1, d1, d1)
+        }
+    }
+}
+
+fn budget_by_uuid(user_id: i64, uuid: str) -> Option<BudgetRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_opt<BudgetRow>(
+        "SELECT b.id, b.uuid, b.category_id, COALESCE(c.name, 'ميزانية شاملة') AS category_name, b.amount_cents, b.period, b.rollover_enabled, CAST(b.warn_pct AS INTEGER) AS warn_pct, CAST(b.critical_pct AS INTEGER) AS critical_pct, b.is_active FROM budgets b LEFT JOIN categories c ON b.category_id = c.id WHERE b.uuid = ? AND b.user_id = ? AND b.deleted_at IS NULL",
+        [sql.text(uuid), sql.int(user_id)],
+    )?
+}
+
+/// اقتراح ميزانية: متوسط مصاريف 3 أشهر مقرباً إلى أقرب 100 (budgets/suggest).
+pub fn handle_budget_suggest(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let q: str = std.bytes.to_str(req.query()) ?? ""
+    let cat_raw: str = q_param(q, "category_id")
+    let y2: str = "$(now_year())"
+    let m2: str = p2(now_month())
+    let three_months_ago: str = "$y2-$m2-01"
+    // تقريب: نقبل تاريخ بداية مبسطاً (3 أشهر سابقة عبر 90 يوماً)
+    let today: str = today_iso()
+    let parts: std.Vec<str> = today.split("-")
+    let y: i32 = (std.num.parse_i64(parts.get(0) ?? "2026") ?? 2026).to_i32()
+    let m: u32 = (std.num.parse_u64(parts.get(1) ?? "1") ?? 1).to_u32()
+    let d: u32 = (std.num.parse_u64(parts.get(2) ?? "1") ?? 1).to_u32()
+    let cur: std.time.Date = safe_date(y, m, d) ?? std.time.Date { year: 2026, month: 1, day: 1 }
+    let past: std.time.Date = std.time.add_days(cur, -90)
+    let past_str: str = std.time.format_date(past)
+    let _ = three_months_ago
+    let avg: i64 = if cat_raw.len() > 0 {
+        sql.scalar<i64>("SELECT COALESCE(AVG(amount_cents), 0) FROM transactions WHERE user_id = ? AND category_id = ? AND type = 'expense' AND deleted_at IS NULL AND transaction_date >= ? GROUP BY category_id", [sql.int(user.id), sql.text(cat_raw), sql.text(past_str)])?
+    } else {
+        sql.scalar<i64>("SELECT COALESCE(AVG(total), 0) FROM (SELECT SUM(amount_cents) AS total FROM transactions WHERE user_id = ? AND type = 'expense' AND deleted_at IS NULL AND transaction_date >= ? GROUP BY strftime('%Y-%m', transaction_date))", [sql.int(user.id), sql.text(past_str)])?
+    }
+    let rounded: i64 = (avg + 5000) / 10000 * 10000
+    let suggested: i64 = if rounded < 100000 { 100000 } else { rounded }
+    let body: str = "{\"suggested\":$suggested}"
+    json_response(200, body)
+}
+
+/// فحص عتبات الميزانيات بعد معاملة (CheckBudgetThresholds من الأصل):
+/// تنبيه واحد لكل فترة/مستوى، مع ترقية تحذير←خطر فقط.
+pub fn check_budget_alerts_impl(user_id: i64, category_id: Option<i64>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let rows: std.Vec<BudgetRow> = budgets_of(user_id, "")?
+    for i in 0..rows.len() {
+        let b: BudgetRow = rows.get(i) ?? BudgetRow {
+            id: 0, uuid: "", category_id: .None, category_name: "", amount_cents: 0, period: "monthly", rollover_enabled: 0, warn_pct: 80, critical_pct: 100, is_active: 1,
+        }
+        if b.is_active == 0 {
+            continue
+        }
+        // نطاق الفحص: ميزانية تصنيف المعاملة أو الشاملة فقط (مثل الأصل)
+        let relevant: bool = match category_id {
+            .Some(cid) => match b.category_id {
+                .Some(bcid) => bcid == cid
+                .None => true
+            }
+            .None => b.category_id is .None
+        }
+        if !relevant {
+            continue
+        }
+        let win: PeriodWindow = period_window(b.period)
+        let spent: i64 = budget_spent(user_id, b.category_id, win.start, win.end)?
+        let status: str = budget_status(spent, b.amount_cents, b.warn_pct, b.critical_pct)
+        if status == "ok" {
+            continue
+        }
+        // إلغاء التكرار: alerted_period + alerted_level في نفس الجدول
+        let period_key: str = "$(b.period)@$(win.start)"
+        let (old_period, old_level): (str, str) = budget_alert_state(b.id)?
+        if old_period == period_key {
+            if old_level == "critical" {
+                continue
+            }
+            if old_level == "warn" && status != "exceeded" {
+                continue
+            }
+        }
+        let level: str = if status == "exceeded" { "critical" } else { "warn" }
+        let _ = sql.exec("UPDATE budgets SET alerted_period = ?, alerted_level = ? WHERE id = ?", [sql.text(period_key), sql.text(level), sql.int(b.id)])?
+        // إنشاء التنبيه (BudgetAlert)
+        let pct: i64 = if b.amount_cents > 0 { spent * 100 / b.amount_cents } else { 100 }
+        let cat_name: str = esc(b.category_name)
+        let spent_txt: str = fmt_mad(spent)
+        let cap_txt: str = fmt_mad(b.amount_cents)
+        let pct_txt: str = fmt_pct(pct.to_f64())
+        let (title, body): (str, str) = if status == "exceeded" {
+            ("تجاوزت ميزانية $cat_name", "بلغت $spent_txt من سقف $cap_txt — تجاوز بنسبة $pct_txt")
+        } else {
+            ("اقتربت من ميزانية $cat_name", "بلغت $spent_txt من سقف $cap_txt — نسبة $pct_txt")
+        }
+        let stamp: str = now_stamp()
+        let data_j: str = budget_alert_json(b.uuid, title, body, pct, b.amount_cents, spent)
+        let _ = sql.exec(
+            "INSERT INTO notifications(user_id, type, data_json, created_at) VALUES(?, 'budget_alert', ?, ?)",
+            [sql.int(user_id), sql.text(data_j), sql.text(stamp)],
+        )?
+    }
+}
+
+fn budget_alert_state(budget_id: i64) -> (str, str) needs { sql.Db } fails { sql.Error } {
+    let row: Option<AlertRow> = sql.query_opt<AlertRow>("SELECT alerted_period, alerted_level FROM budgets WHERE id = ?", [sql.int(budget_id)])?
+    match row {
+        .Some(r) => (r.alerted_period ?? "", r.alerted_level)
+        .None => ("", "none")
+    }
+}
+
+@derive(sql.Row)
+struct AlertRow {
+    alerted_period: Option<str>,
+    alerted_level: str,
+}
+
+fn budget_alert_json(budget_uuid: str, title: str, body: str, pct: i64, amount: i64, spent: i64) -> str {
+    let j: str = "{\"budget\":\"$budget_uuid\",\"title\":\""
+    j.push(title)
+    j.push("\",\"body\":\"")
+    j.push(body)
+    j.push("\",\"icon\":\"⚠️\",\"color\":\"gold\",\"pct\":$pct,\"amount\":$amount,\"spent\":$spent}")
+    j
+}

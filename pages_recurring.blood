@@ -1,0 +1,564 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// الالتزامات المتكررة: قواعد + سجل حالات غير قابل للتكرار (قاعدة/تاريخ)
+// + محرك توليد يومي + موافقة/تخطي + اقتراحات ذكية — مطابقة لمعمارية الأصل.
+// Recurring commitments: rules + idempotent occurrence ledger + generation
+// engine + approve/skip + statistical suggestions.
+// ─────────────────────────────────────────────────────────────────────────────
+
+@derive(sql.Row)
+pub struct RuleRow {
+    pub id: i64,
+    pub uuid: str,
+    pub name: str,
+    pub type: str,
+    pub amount_cents: i64,
+    pub frequency: str,
+    pub start_date: str,
+    pub end_date: Option<str>,
+    pub is_active: i64,
+    pub auto_generate: i64,
+    pub next_due_at: str,
+    pub suspended_reason: Option<str>,
+    pub category_id: i64,
+    pub category_name: str,
+    pub account_id: i64,
+    pub account_name: str,
+}
+
+@derive(sql.Row)
+pub struct OccurrenceRow {
+    pub id: i64,
+    pub recurring_rule_id: i64,
+    pub due_date: str,
+    pub status: str,
+    pub amount_cents: i64,
+    pub type: str,
+    pub account_name: str,
+    pub category_name: str,
+    pub rule_name: str,
+    pub transaction_id: Option<i64>,
+}
+
+pub fn rules_of(user_id: i64) -> std.Vec<RuleRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_as<RuleRow>(
+        "SELECT r.id, r.uuid, r.name, r.type, r.amount_cents, r.frequency, r.start_date, r.end_date, r.is_active, r.auto_generate, r.next_due_at, r.suspended_reason, r.category_id, COALESCE(c.name, 'غير مصنف') AS category_name, r.account_id, a.name AS account_name FROM recurring_rules r JOIN categories c ON r.category_id = c.id JOIN accounts a ON r.account_id = a.id WHERE r.user_id = ? AND r.deleted_at IS NULL ORDER BY r.is_active DESC, r.next_due_at",
+        [sql.int(user_id)],
+    )?
+}
+
+pub fn occurrences_inbox(user_id: i64) -> std.Vec<OccurrenceRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_as<OccurrenceRow>(
+        "SELECT o.id, o.recurring_rule_id, o.due_date, o.status, o.amount_cents, o.type, o.account_name, o.category_name, COALESCE(r.name, '') AS rule_name, o.transaction_id FROM recurring_occurrences o JOIN recurring_rules r ON o.recurring_rule_id = r.id WHERE r.user_id = ? AND o.status IN ('pending', 'needs_review', 'failed') ORDER BY o.due_date LIMIT 50",
+        [sql.int(user_id)],
+    )?
+}
+
+pub fn page_recurring(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let rules: std.Vec<RuleRow> = rules_of(user.id)?
+    let inbox: std.Vec<OccurrenceRow> = occurrences_inbox(user.id)?
+    let cats: std.Vec<CategoryRow> = categories_of(user.id)?
+    let accs: std.Vec<AccountRow> = accounts_of(user.id)?
+    let stats: NavStats = nav_stats(user.id)?
+    let (flash, flash_type): (str, str) = flash_of(ctx)
+    let content: str = build_recurring_page(rules, inbox, cats, accs, user.id, csrf)?
+    let page: str = app_shell("/recurring", "الالتزامات المتكررة", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)
+    html_response(200, page)
+}
+
+fn build_recurring_page(rules: std.Vec<RuleRow>, inbox: std.Vec<OccurrenceRow>, cats: std.Vec<CategoryRow>, accs: std.Vec<AccountRow>, user_id: i64, csrf: str) -> str needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let plus_ic: str = icon("plus")
+    let s: str = page_head("الالتزامات المتكررة", "راتبك وفواتيرك وتزامتك — تعمل تلقائياً", "<button class=\"btn btn-primary\" data-open=\"ruleModal\">$plus_ic التزام جديد</button>")
+    let monthly_exp: i64 = 0
+    let monthly_inc: i64 = 0
+    let active_n: i64 = 0
+    let paused_n: i64 = 0
+    let upcoming7: i64 = 0
+    for i in 0..rules.len() {
+        let r: RuleRow = rules.get(i) ?? RuleRow {
+            id: 0, uuid: "", name: "", type: "expense", amount_cents: 0, frequency: "monthly", start_date: "", end_date: .None, is_active: 1, auto_generate: 1, next_due_at: "", suspended_reason: .None, category_id: 0, category_name: "", account_id: 0, account_name: "",
+        }
+        if r.is_active == 1 {
+            active_n += 1
+            let eq: i64 = monthly_equivalent(r.amount_cents, r.frequency)
+            if r.type == "income" {
+                monthly_inc += eq
+            } else {
+                monthly_exp += eq
+            }
+        } else {
+            paused_n += 1
+        }
+    }
+    let net: i64 = monthly_inc - monthly_exp
+    let exp_txt: str = fmt_mad(monthly_exp)
+    let inc_txt: str = fmt_mad(monthly_inc)
+    let net_txt: str = fmt_mad(net)
+    let _ = upcoming7
+    s.push("<div class=\"grid g4\" style=\"margin-bottom:20px\">\n<div class=\"card\"><div class=\"kpi-lbl\">مصاريف شهرية متوقعة</div><div class=\"kpi-val amount neg priv\">$exp_txt</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">مداخيل شهرية متوقعة</div><div class=\"kpi-val amount pos priv\">$inc_txt</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">الصافي الشهري</div><div class=\"kpi-val amount priv\">$net_txt</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">نشط / موقوف</div><div class=\"kpi-val\">$active_n / $paused_n</div></div>\n</div>\n")
+    // صندوق «يحتاج قرارك»
+    if inbox.len() > 0 {
+        let lightning_ic: str = icon("lightning")
+        s.push("<div class=\"card\" style=\"border-color:var(--gold);margin-bottom:18px\">\n<div class=\"card-h\"><div class=\"card-t\" style=\"color:var(--gold)\">$lightning_ic يحتاج قرارك (${inbox.len()})</div></div>\n")
+        for i in 0..inbox.len() {
+            let o: OccurrenceRow = inbox.get(i) ?? OccurrenceRow {
+                id: 0, recurring_rule_id: 0, due_date: "", status: "pending", amount_cents: 0, type: "expense", account_name: "", category_name: "", rule_name: "", transaction_id: .None,
+            }
+            let amount_txt: str = fmt_mad(o.amount_cents)
+            let status_lbl: str = if o.status == "pending" { "بانتظار موافقتك" } else if o.status == "needs_review" { "متأكرة — تحتاج مراجعة" } else { "فشلت" }
+            let status_pill: str = if o.status == "pending" { "pill gold" } else if o.status == "needs_review" { "pill red" } else { "pill gray" }
+            let type_lbl: str = tx_type_label(o.type)
+            let rule_nm: str = esc(o.rule_name)
+            let cat_nm: str = esc(o.category_name)
+            let acc_nm: str = esc(o.account_name)
+            let due_dt: str = o.due_date
+            let oid: str = "$(o.id)"
+            s.push("<div style=\"display:flex;gap:12px;align-items:center;padding:10px;border-bottom:1px solid var(--b);flex-wrap:wrap\">\n<div style=\"flex:1;min-width:180px\"><strong>$rule_nm</strong><div class=\"kpi-lbl\">$cat_nm · $acc_nm · $type_lbl · <span class=\"mono\">$due_dt</span></div></div>\n<span class=\"amount priv\">$amount_txt</span>\n<span class=\"$status_pill\">$status_lbl</span>\n<div style=\"display:flex;gap:6px\">\n<form method=\"POST\" action=\"/recurring-occurrences/$oid/approve\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-primary btn-sm\" type=\"submit\">موافقة</button></form>\n<form method=\"POST\" action=\"/recurring-occurrences/$oid/skip\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-sm\" type=\"submit\">تخطي</button></form>\n</div>\n</div>\n")
+        }
+        s.push("</div>\n")
+    }
+    // القواعد
+    if rules.len() == 0 {
+        let emp: str = empty_state("🔁", "لا التزامات متكررة — أضف راتباً أو فاتورة دورية")
+        s.push("<div class=\"card\">$emp</div>")
+    } else {
+        let repeat_ic: str = icon("repeat")
+        s.push("<div class=\"card\" style=\"padding:0\"><div style=\"overflow-x:auto\"><table class=\"tbl\"><thead><tr><th>الاسم</th><th>التصنيف</th><th>الحساب</th><th>النوع</th><th>التكرار</th><th>المبلغ</th><th>الاستحقاق</th><th>الحالة</th><th></th></tr></thead><tbody>\n")
+        for i in 0..rules.len() {
+            let r: RuleRow = rules.get(i) ?? RuleRow {
+                id: 0, uuid: "", name: "", type: "expense", amount_cents: 0, frequency: "monthly", start_date: "", end_date: .None, is_active: 1, auto_generate: 1, next_due_at: "", suspended_reason: .None, category_id: 0, category_name: "", account_id: 0, account_name: "",
+            }
+            let amount_txt: str = fmt_mad(r.amount_cents)
+            let freq_lbl: str = if r.frequency == "weekly" { "أسبوعي" } else if r.frequency == "yearly" { "سنوي" } else { "شهري" }
+            let rule_nm: str = esc(r.name)
+            let cat_nm: str = esc(r.category_name)
+            let acc_nm: str = esc(r.account_name)
+            let due_dt: str = r.next_due_at
+            let auto_lbl: str = if r.auto_generate == 1 { "<span class=\"pill cyan\">تلقائي</span>" } else { "<span class=\"pill gold\">اسألني</span>" }
+            let status_pill: str = if r.is_active == 1 { "<span class=\"pill green\">نشط</span>" } else { "<span class=\"pill red\">موقوف</span>" }
+            let type_pill: str = if r.type == "income" { "<span class=\"pill green\">مدخول</span>" } else { "<span class=\"pill red\">مصروف</span>" }
+            let suspend_note: str = match r.suspended_reason {
+                .Some(reason) => "<div class=\"kpi-lbl\">$reason</div>"
+                .None => ""
+            }
+            let toggle_lbl: str = if r.is_active == 1 { "إيقاف" } else { "تشغيل" }
+            s.push("<tr><td>$rule_nm $suspend_note</td><td>$cat_nm</td><td>$acc_nm</td><td>$type_pill</td><td class=\"mono\">$freq_lbl</td><td class=\"amount priv\">$amount_txt</td><td class=\"mono\">$due_dt</td><td>$status_pill $auto_lbl</td><td style=\"white-space:nowrap\"><form method=\"POST\" action=\"/recurring/${r.uuid}/toggle\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-sm\" type=\"submit\">$toggle_lbl</button></form></td></tr>\n")
+        }
+        s.push("</tbody></table></div></div>\n")
+        let _ = repeat_ic
+    }
+    // الاقتراحات
+    let suggestions: std.Vec<Suggestion> = detect_suggestions(user_id)?
+    if suggestions.len() > 0 {
+        let trend_ic: str = icon("trend")
+        s.push("<div class=\"card\" style=\"margin-top:18px;border-color:var(--dim)\">\n<div class=\"card-h\"><div class=\"card-t\">$trend_ic التزامات مكتشفة من سلوكك (${suggestions.len()})</div></div>\n")
+        for i in 0..suggestions.len() {
+            let sug: Suggestion = suggestions.get(i) ?? Suggestion { name: "", avg_cents: 0, count: 0 }
+            let avg_txt: str = fmt_mad(sug.avg_cents)
+            s.push("<div style=\"display:flex;gap:12px;align-items:center;padding:10px;border-bottom:1px solid var(--b)\">\n<div style=\"flex:1\"><strong>${esc(sug.name)}</strong><div class=\"kpi-lbl\">${sug.count} عملية متشابهة بمتوسط <span class=\"priv\">$avg_txt</span></div></div>\n<button class=\"btn btn-sm btn-primary\" data-open=\"sugModal$(i)\">إنشاء التزام</button>\n</div>\n")
+            let modal: str = suggestion_modal(i, sug, cats, accs, csrf)?
+            s.push(modal)
+        }
+        s.push("</div>\n")
+    }
+    let create_modal: str = rule_form_modal("ruleModal", "التزام متكرر جديد", "/recurring", .None, cats, accs, csrf)
+    s.push(create_modal)
+    s
+}
+
+/// المعادل الشهري (مثل monthlyEquivalent في الأصل).
+pub fn monthly_equivalent(cents: i64, frequency: str) -> i64 {
+    if frequency == "weekly" {
+        cents * 52 / 12
+    } else if frequency == "yearly" {
+        cents / 12
+    } else {
+        cents
+    }
+}
+
+/// حساب الاستحقاق التالي مع تثبيت نهاية الشهر ويوم 29 فبراير (RecurringDateCalculator).
+pub fn next_due_date(from: str, frequency: str) -> str {
+    let parts: std.Vec<str> = from.split("-")
+    let y: i32 = (std.num.parse_i64(parts.get(0) ?? "2026") ?? 2026).to_i32()
+    let m: u32 = (std.num.parse_u64(parts.get(1) ?? "1") ?? 1).to_u32()
+    let d: u32 = (std.num.parse_u64(parts.get(2) ?? "1") ?? 1).to_u32()
+    let cur: std.time.Date = safe_date(y, m, d) ?? std.time.Date { year: 2026, month: 1, day: 1 }
+    if frequency == "weekly" {
+        std.time.format_date(std.time.add_days(cur, 7))
+    } else if frequency == "yearly" {
+        let nd: std.time.Date = safe_date(y + 1, m, d) ?? std.time.Date { year: y, month: 1, day: 1 }
+        std.time.format_date(nd)
+    } else {
+        // شهري: تثبيت اليوم مع تقييد نهاية الشهر (29 فبراير → 28)
+        let (ny, nm): (i32, u32) = if m == 12 { (y + 1, 1) } else { (y, m + 1) }
+        let mo: std.time.Month = std.time.Month.check(nm.to_u8()) ?? std.time.Month(1)
+        let dim: u32 = std.time.days_in_month(ny, mo).to_u32()
+        let dd: u32 = if d > dim { dim } else { d }
+        let nd: std.time.Date = safe_date(ny, nm, dd) ?? std.time.Date { year: y, month: 1, day: 1 }
+        std.time.format_date(nd)
+    }
+}
+
+/// محرك التوليد اليومي (recurring:generate):
+/// لكل قاعدة مستحقة: فحص قابلية الاستخدام → إنشاء حالة (تلقائي/بانتظار/مراجعة) أو إيقاف القاعدة.
+pub fn generate_occurrences(now_date: str) -> i64 needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let due: std.Vec<RuleRow> = sql.query_as<RuleRow>(
+        "SELECT r.id, r.uuid, r.name, r.type, r.amount_cents, r.frequency, r.start_date, r.end_date, r.is_active, r.auto_generate, r.next_due_at, r.suspended_reason, r.category_id, COALESCE(c.name, 'غير مصنف') AS category_name, r.account_id, a.name AS account_name FROM recurring_rules r JOIN categories c ON r.category_id = c.id JOIN accounts a ON r.account_id = a.id JOIN users u ON r.user_id = u.id WHERE r.is_active = 1 AND r.deleted_at IS NULL AND r.next_due_at <= ?",
+        [sql.text(now_date)],
+    )?
+    let generated: i64 = 0
+    for i in 0..due.len() {
+        let r: RuleRow = due.get(i) ?? RuleRow {
+            id: 0, uuid: "", name: "", type: "expense", amount_cents: 0, frequency: "monthly", start_date: "", end_date: .None, is_active: 1, auto_generate: 1, next_due_at: "", suspended_reason: .None, category_id: 0, category_name: "", account_id: 0, account_name: "",
+        }
+        // فحص قابلية الاستخدام (الحساب نشط + التصنيف موجود)
+        let acc_active: i64 = sql.scalar<i64>("SELECT is_active FROM accounts WHERE id = ?", [sql.int(r.account_id)])?
+        if acc_active == 0 {
+            let reason: str = "الحساب موقوف"
+            let _ = sql.exec("UPDATE recurring_rules SET is_active = 0, suspended_reason = ? WHERE id = ?", [sql.text(reason), sql.int(r.id)])?
+            continue
+        }
+        // حالة الاستحقاق متأخرة > 14 يوماً → مراجعة
+        let overdue_days: i64 = days_between(r.next_due_at, now_date)
+        let status: str = if overdue_days > 14 {
+            "needs_review"
+        } else if r.auto_generate == 1 {
+            "generated"
+        } else {
+            "pending"
+        }
+        let stamp: str = now_stamp()
+        // إنشاء الحالة (idempotent عبر UNIQUE(rule, due))
+        let dup: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM recurring_occurrences WHERE recurring_rule_id = ? AND due_date = ?", [sql.int(r.id), sql.text(r.next_due_at)])?
+        if dup == 0 {
+            let _ = sql.exec(
+                "INSERT INTO recurring_occurrences(recurring_rule_id, due_date, status, amount_cents, currency, type, account_id, account_name, category_id, category_name, created_at, updated_at) VALUES(?, ?, ?, ?, 'MAD', ?, ?, ?, ?, ?, ?, ?)",
+                [sql.int(r.id), sql.text(r.next_due_at), sql.text(status), sql.int(r.amount_cents), sql.text(r.type), sql.int(r.account_id), sql.text(r.account_name), sql.int(r.category_id), sql.text(r.category_name), sql.text(stamp), sql.text(stamp)],
+            )?
+            if status == "generated" {
+                // إنشاء المعاملة تلقائياً وتحديث الرصيد
+                let user_id: i64 = sql.scalar<i64>("SELECT user_id FROM recurring_rules WHERE id = ?", [sql.int(r.id)])?
+                let _ = sql.exec(
+                    "INSERT INTO transactions(uuid, user_id, category_id, account_id, type, description, amount_cents, currency, transaction_date, notes, payment_method, tags, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, 'MAD', ?, ?, 'transfer', '[]', ?, ?)",
+                    [sql.text(uuid_v4()?), sql.int(user_id), sql.int(r.category_id), sql.int(r.account_id), sql.text(r.type), sql.text(r.name), sql.int(r.amount_cents), sql.text(r.next_due_at), sql.text("التزام متكرر تلقائي"), sql.text(stamp), sql.text(stamp)],
+                )?
+                let tx_id: i64 = sql.scalar<i64>("SELECT id FROM transactions WHERE uuid = (SELECT uuid FROM transactions ORDER BY id DESC LIMIT 1)", [])?
+                let _ = sql.exec("UPDATE recurring_occurrences SET transaction_id = ?, processed_at = ? WHERE recurring_rule_id = ? AND due_date = ?", [sql.int(tx_id), sql.text(stamp), sql.int(r.id), sql.text(r.next_due_at)])?
+                let balance: i64 = sql.scalar<i64>("SELECT balance_cents FROM accounts WHERE id = ?", [sql.int(r.account_id)])?
+                let delta: i64 = if r.type == "income" { r.amount_cents } else { -r.amount_cents }
+                let _ = sql.exec("UPDATE accounts SET balance_cents = ? WHERE id = ?", [sql.int(balance + delta), sql.int(r.account_id)])?
+                generated += 1
+            } else if status == "pending" {
+                // إشعار RecurringTransaction
+                let user_id: i64 = sql.scalar<i64>("SELECT user_id FROM recurring_rules WHERE id = ?", [sql.int(r.id)])?
+                let amount_txt: str = fmt_mad(r.amount_cents)
+                let rule_name: str = esc(r.name)
+                let data_j: str = "{\"title\":\"التزام بانتظار موافقتك\",\"body\":\"$rule_name بمبلغ $amount_txt د.م.\",\"icon\":\"🔁\",\"color\":\"gold\"}"
+                let _ = sql.exec(
+                    "INSERT INTO notifications(user_id, type, data_json, created_at) VALUES(?, 'recurring', ?, ?)",
+                    [sql.int(user_id), sql.text(data_j), sql.text(stamp)],
+                )?
+            }
+        }
+        // تقدم الاستحقاق التالي (تخطي التواريخ الماضية)
+        let nd: str = next_due_date(r.next_due_at, r.frequency)
+        while nd <= now_date {
+            nd = next_due_date(nd, r.frequency)
+        }
+        let _ = sql.exec("UPDATE recurring_rules SET next_due_at = ? WHERE id = ?", [sql.text(nd), sql.int(r.id)])?
+    }
+    generated
+}
+
+fn days_between(a: str, b: str) -> i64 {
+    let pa: std.Vec<str> = a.split("-")
+    let pb: std.Vec<str> = b.split("-")
+    let da: Option<std.time.Date> = safe_date((std.num.parse_i64(pa.get(0) ?? "2026") ?? 2026).to_i32(), (std.num.parse_u64(pa.get(1) ?? "1") ?? 1).to_u32(), (std.num.parse_u64(pa.get(2) ?? "1") ?? 1).to_u32())
+    let db: Option<std.time.Date> = safe_date((std.num.parse_i64(pb.get(0) ?? "2026") ?? 2026).to_i32(), (std.num.parse_u64(pb.get(1) ?? "1") ?? 1).to_u32(), (std.num.parse_u64(pb.get(2) ?? "1") ?? 1).to_u32())
+    match da {
+        .Some(x) => match db {
+            .Some(y) => std.time.days_from_civil(y) - std.time.days_from_civil(x)
+            .None => 0
+        }
+        .None => 0
+    }
+}
+
+/// الموافقة على حالة: تنشئ المعاملة من اللقطة (approve في الأصل).
+pub fn handle_occurrence_approve(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let .Some(id) = path_id(req) else {
+        return redirect("/recurring")
+    }
+    let .Some(o) = occurrence_for_user(user.id, id)? else {
+        return back_with_err(ctx, "/recurring", "الحالة غير موجودة")?
+    }
+    if o.status == "generated" || o.status == "skipped" {
+        return back_with_err(ctx, "/recurring", "هذه الحالة عولجت مسبقاً")?
+    }
+    let stamp: str = now_stamp()
+    let _ = sql.exec(
+        "INSERT INTO transactions(uuid, user_id, category_id, account_id, type, description, amount_cents, currency, transaction_date, notes, payment_method, tags, created_at, updated_at) SELECT ?, user_id, category_id, account_id, ?, ?, amount_cents, 'MAD', ?, 'موافقة يدوية على التزام', 'transfer', '[]', ?, ? FROM recurring_rules WHERE id = ?",
+        [sql.text(uuid_v4()?), sql.text(o.type), sql.text(o.rule_name), sql.text(o.due_date), sql.text(stamp), sql.text(stamp), sql.int(o.recurring_rule_id)],
+    )?
+    let tx_id: i64 = sql.scalar<i64>("SELECT id FROM transactions ORDER BY id DESC LIMIT 1", [])?
+    let acc_id: i64 = sql.scalar<i64>("SELECT account_id FROM recurring_rules WHERE id = ?", [sql.int(o.recurring_rule_id)])?
+    let balance: i64 = sql.scalar<i64>("SELECT balance_cents FROM accounts WHERE id = ?", [sql.int(acc_id)])?
+    let delta: i64 = if o.type == "income" { o.amount_cents } else { -o.amount_cents }
+    let _ = sql.exec("UPDATE accounts SET balance_cents = ? WHERE id = ?", [sql.int(balance + delta), sql.int(acc_id)])?
+    let _ = sql.exec("UPDATE recurring_occurrences SET status = 'generated', transaction_id = ?, processed_at = ? WHERE id = ?", [sql.int(tx_id), sql.text(stamp), sql.int(o.id)])?
+    back_with_ok(ctx, "/recurring", "تمت الموافقة وإنشاء المعاملة")?
+}
+
+/// التخطي: لا يمس الرصيد إطلاقاً (skip في الأصل).
+pub fn handle_occurrence_skip(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let .Some(id) = path_id(req) else {
+        return redirect("/recurring")
+    }
+    let .Some(o) = occurrence_for_user(user.id, id)? else {
+        return back_with_err(ctx, "/recurring", "الحالة غير موجودة")?
+    }
+    let stamp: str = now_stamp()
+    let _ = sql.exec("UPDATE recurring_occurrences SET status = 'skipped', processed_at = ? WHERE id = ?", [sql.text(stamp), sql.int(o.id)])?
+    back_with_ok(ctx, "/recurring", "تم تخطي هذا الاستحقاق")?
+}
+
+fn occurrence_for_user(user_id: i64, id: i64) -> Option<OccurrenceRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_opt<OccurrenceRow>(
+        "SELECT o.id, o.recurring_rule_id, o.due_date, o.status, o.amount_cents, o.type, o.account_name, o.category_name, COALESCE(r.name, '') AS rule_name, o.transaction_id FROM recurring_occurrences o JOIN recurring_rules r ON o.recurring_rule_id = r.id WHERE o.id = ? AND r.user_id = ?",
+        [sql.int(id), sql.int(user_id)],
+    )?
+}
+
+pub struct Suggestion {
+    pub name: str,
+    pub avg_cents: i64,
+    pub count: i64,
+}
+
+/// اقتراحات مكتشفة: وصف متطابق + مبلغ مشابه ≥ 3 مرات بمتوسط فجوة 23-37 يوماً.
+pub fn detect_suggestions(user_id: i64) -> std.Vec<Suggestion> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    // بيانات مجمعة يدوياً (bsqlite لا يدعم دوال النوافذ) — الصفوف مرتبة بالاسم
+    let rows: std.Vec<RawTx> = sql.query_as<RawTx>(
+        "SELECT t.description AS name, t.amount_cents AS amount_cents, t.transaction_date AS d FROM transactions t WHERE t.user_id = ? AND t.type = 'expense' AND t.description IS NOT NULL AND t.description != '' AND t.deleted_at IS NULL ORDER BY t.description, t.transaction_date",
+        [sql.int(user_id)],
+    )?
+    let out: std.Vec<Suggestion> = std.Vec.new()
+    let i: u64 = 0
+    while i < rows.len() {
+        // مجموعة متتالية بنفس الوصف
+        let group: std.Vec<RawTx> = std.Vec.new()
+        let gname: str = (rows.get(i) ?? RawTx { name: "", amount_cents: 0, d: "" }).name.clone()
+        while i < rows.len() {
+            let r: RawTx = rows.get(i) ?? RawTx { name: "", amount_cents: 0, d: "" }
+            if r.name != gname {
+                break
+            }
+            group.push(r)
+            i += 1
+        }
+        if group.len() < 3 {
+            continue
+        }
+        // متوسط الفجوة بين التواريخ المتتالية 23..37 يوماً
+        let gap_sum: i64 = 0
+        let pairs: i64 = 0
+        for k in 1..group.len() {
+            let prev: RawTx = group.get(k - 1) ?? RawTx { name: "", amount_cents: 0, d: "" }
+            let cur: RawTx = group.get(k) ?? RawTx { name: "", amount_cents: 0, d: "" }
+            let gap: i64 = days_between(prev.d, cur.d)
+            if gap > 0 {
+                gap_sum += gap
+                pairs += 1
+            }
+        }
+        if pairs == 0 {
+            continue
+        }
+        let avg_gap: i64 = gap_sum / pairs
+        if avg_gap < 23 || avg_gap > 37 {
+            continue
+        }
+        // استبعاد من له قاعدة بنفس الاسم
+        let already: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM recurring_rules WHERE name = ? AND deleted_at IS NULL", [sql.text(gname)])?
+        if already > 0 {
+            continue
+        }
+        let sum: i64 = 0
+        for k in 0..group.len() {
+            let it: RawTx = group.get(k) ?? RawTx { name: "", amount_cents: 0, d: "" }
+            sum += it.amount_cents
+        }
+        if out.len() >= 5 {
+            continue
+        }
+        out.push(Suggestion {
+            name: gname.clone(),
+            avg_cents: sum / group.len().to_i64(),
+            count: group.len().to_i64(),
+        })
+    }
+    out
+}
+
+@derive(sql.Row)
+struct RawTx {
+    name: str,
+    amount_cents: i64,
+    d: str,
+}
+
+@derive(sql.Row)
+struct SuggestionRow {
+    name: str,
+    avg_cents: i64,
+    count: i64,
+}
+
+fn suggestion_modal(idx: u64, sug: Suggestion, cats: std.Vec<CategoryRow>, accs: std.Vec<AccountRow>, csrf: str) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let avg_txt: str = fmt_mad(sug.avg_cents)
+    let cats_html: str = cat_select_opts(cats, .None)
+    let accs_html: str = acc_select_opts(accs, .None)
+    "<div class=\"overlay\" id=\"sugModal\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>التزام من «${esc(sug.name)}»</h3><button class=\"x-btn\" onclick=\"tfClose('sugModal$idx')\">✕</button></div>\n<form method=\"POST\" action=\"/recurring\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<div class=\"form-grid\">\n<div class=\"field\"><label>// الاسم</label><input name=\"name\" value=\"${esc(sug.name)}\"></div>\n<div class=\"field\"><label>// المبلغ (المتوسط)</label><input name=\"amount\" value=\"$avg_txt\" inputmode=\"decimal\" required></div>\n<div class=\"field\"><label>// النوع</label><select name=\"type\"><option value=\"expense\">مصروف</option><option value=\"income\">مدخول</option></select></div>\n<div class=\"field\"><label>// التكرار</label><select name=\"frequency\"><option value=\"monthly\" selected>شهري</option><option value=\"weekly\">أسبوعي</option><option value=\"yearly\">سنوي</option></select></div>\n<div class=\"field\"><label>// التصنيف</label><select name=\"category_id\">$cats_html</select></div>\n<div class=\"field\"><label>// الحساب</label><select name=\"account_id\">$accs_html</select></div>\n</div>\n<label style=\"display:flex;gap:9px;align-items:center;font-size:.9rem;color:var(--t2)\"><input type=\"checkbox\" name=\"auto_generate\" checked style=\"width:18px;height:18px\"> إنشاء المعاملات تلقائياً</label>\n<button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">إنشاء</button>\n</form></div></div>"
+}
+
+fn cat_select_opts(cats: std.Vec<CategoryRow>, selected: Option<i64>) -> str {
+    let out: str = ""
+    for i in 0..cats.len() {
+        let c: CategoryRow = cats.get(i) ?? CategoryRow {
+            id: 0, name: "", icon: "", color_hex: "", is_system: 0, usage_90d: 0, last_used: "",
+        }
+        let mark: str = match selected {
+            .Some(s) => if c.id == s { " selected" } else { "" }
+            .None => ""
+        }
+        out.push("<option value=\"$(c.id)\"$mark>${esc(c.name)}</option>")
+    }
+    out
+}
+
+fn acc_select_opts(accs: std.Vec<AccountRow>, selected: Option<i64>) -> str {
+    let out: str = ""
+    for i in 0..accs.len() {
+        let a: AccountRow = accs.get(i) ?? AccountRow {
+            id: 0, uuid: "", name: "", type: "cash", balance_cents: 0, currency: "MAD", color_hex: "", is_active: 1,
+        }
+        let mark: str = match selected {
+            .Some(s) => if a.id == s { " selected" } else { "" }
+            .None => ""
+        }
+        out.push("<option value=\"$(a.id)\"$mark>${esc(a.name)}</option>")
+    }
+    out
+}
+
+fn rule_fields(r: Option<RuleRow>, cats: std.Vec<CategoryRow>, accs: std.Vec<AccountRow>) -> str {
+    let (name, amount, start, freq, rtype): (str, str, str, str, str) = match r {
+        .Some(x) => (esc(x.name), fmt_mad(x.amount_cents), x.start_date.clone(), x.frequency.clone(), x.type.clone())
+        .None => ("", "", "", "monthly", "expense")
+    }
+    let cats_html: str = match r {
+        .Some(x) => cat_select_opts(cats, .Some(x.category_id))
+        .None => cat_select_opts(cats, .None)
+    }
+    let accs_html: str = match r {
+        .Some(x) => acc_select_opts(accs, .Some(x.account_id))
+        .None => acc_select_opts(accs, .None)
+    }
+    let exp_sel: str = if rtype == "expense" { " selected" } else { "" }
+    let inc_sel: str = if rtype == "income" { " selected" } else { "" }
+    let mon_sel: str = if freq == "monthly" { " selected" } else { "" }
+    let wk_sel: str = if freq == "weekly" { " selected" } else { "" }
+    let yr_sel: str = if freq == "yearly" { " selected" } else { "" }
+    let auto_check: str = match r {
+        .Some(x) => if x.auto_generate == 1 { " checked" } else { "" }
+        .None => " checked"
+    }
+    "<div class=\"form-grid\">\n<div class=\"field\"><label>// الاسم</label><input name=\"name\" value=\"$name\" placeholder=\"مثال: الإنترنت الشهري\" required></div>\n<div class=\"field\"><label>// المبلغ</label><input name=\"amount\" value=\"$amount\" placeholder=\"0.00\" inputmode=\"decimal\" required></div>\n<div class=\"field\"><label>// النوع</label><select name=\"type\"><option value=\"expense\"$exp_sel>مصروف</option><option value=\"income\"$inc_sel>مدخول</option></select></div>\n<div class=\"field\"><label>// التكرار</label><select name=\"frequency\"><option value=\"monthly\"$mon_sel>شهري</option><option value=\"weekly\"$wk_sel>أسبوعي</option><option value=\"yearly\"$yr_sel>سنوي</option></select></div>\n<div class=\"field\"><label>// التصنيف</label><select name=\"category_id\" required>$cats_html</select></div>\n<div class=\"field\"><label>// الحساب</label><select name=\"account_id\" required>$accs_html</select></div>\n<div class=\"field\"><label>// تاريخ البداية</label><input type=\"date\" name=\"start_date\" value=\"$start\" required></div>\n<div class=\"field\"><label>// تاريخ النهاية (اختياري)</label><input type=\"date\" name=\"end_date\"></div>\n</div>\n<label style=\"display:flex;gap:9px;align-items:center;font-size:.9rem;color:var(--t2)\"><input type=\"checkbox\" name=\"auto_generate\"$auto_check style=\"width:18px;height:18px\"> إنشاء المعاملات تلقائياً (بدونها: اسألني عند كل استحقاق)</label>"
+}
+
+fn rule_form_modal(modal_id: str, title: str, action: str, existing: Option<RuleRow>, cats: std.Vec<CategoryRow>, accs: std.Vec<AccountRow>, csrf: str) -> str {
+    let fields: str = rule_fields(existing, cats, accs)
+    "<div class=\"overlay\" id=\"$modal_id\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>$title</h3><button class=\"x-btn\" onclick=\"tfClose('$modal_id')\">✕</button></div>\n<form method=\"POST\" action=\"$action\">$fields<input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">حفظ الالتزام</button></form></div></div>"
+}
+
+pub fn handle_rule_store(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let pairs: std.Vec<(str, str)> = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+    let name: str = form_str(pairs, "name")
+    if name.len() == 0 {
+        return back_with_err(ctx, "/recurring", "الاسم مطلوب")?
+    }
+    let .Some(amount) = form_cents(pairs, "amount") else {
+        return back_with_err(ctx, "/recurring", "المبلغ غير صالح")?
+    }
+    if amount <= 0 {
+        return back_with_err(ctx, "/recurring", "المبلغ يجب أن يكون أكبر من صفر")?
+    }
+    let freq: str = form_str(pairs, "frequency")
+    if freq != "monthly" && freq != "weekly" && freq != "yearly" {
+        return back_with_err(ctx, "/recurring", "التكرار غير صالح")?
+    }
+    let .Some(category_id) = form_i64(pairs, "category_id") else {
+        return back_with_err(ctx, "/recurring", "التصنيف مطلوب")?
+    }
+    let .Some(account_id) = form_i64(pairs, "account_id") else {
+        return back_with_err(ctx, "/recurring", "الحساب مطلوب")?
+    }
+    let start: str = form_str(pairs, "start_date")
+    if start.len() == 0 {
+        return back_with_err(ctx, "/recurring", "تاريخ البداية مطلوب")?
+    }
+    let tx_type: str = form_str(pairs, "type")
+    let stamp: str = now_stamp()
+    let _ = sql.exec(
+        "INSERT INTO recurring_rules(uuid, user_id, name, type, amount_cents, currency, category_id, account_id, frequency, start_date, end_date, is_active, auto_generate, next_due_at, notes, created_at, updated_at) VALUES(?, ?, ?, ?, ?, 'MAD', ?, ?, ?, ?, ?, 1, ?, ?, '', ?, ?)",
+        [
+            sql.text(uuid_v4()?), sql.int(user.id), sql.text(name), sql.text(tx_type), sql.int(amount),
+            sql.int(category_id), sql.int(account_id), sql.text(freq), sql.text(start),
+            match form_opt(pairs, "end_date") { .Some(d) => sql.text(d), .None => sql.null() },
+            if form_bool(pairs, "auto_generate") { sql.int(1) } else { sql.int(0) },
+            sql.text(start), sql.text(stamp), sql.text(stamp),
+        ],
+    )?
+    back_with_ok(ctx, "/recurring", "تم إنشاء الالتزام")?
+}
+
+/// إيقاف/تشغيل قاعدة (toggle).
+pub fn handle_rule_toggle(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let .Some(uuid) = req.param(0u64) else {
+        return redirect("/recurring")
+    }
+    let .Some(rule) = rule_by_uuid(user.id, uuid)? else {
+        return back_with_err(ctx, "/recurring", "الالتزام غير موجود")?
+    }
+    if rule.is_active == 1 {
+        let _ = sql.exec("UPDATE recurring_rules SET is_active = 0, suspended_reason = 'إيقاف يدوي' WHERE id = ?", [sql.int(rule.id)])?
+        back_with_ok(ctx, "/recurring", "تم إيقاف الالتزام")?
+    } else {
+        let _ = sql.exec("UPDATE recurring_rules SET is_active = 1, suspended_reason = NULL, next_due_at = ? WHERE id = ?", [sql.text(today_iso()), sql.int(rule.id)])?
+        back_with_ok(ctx, "/recurring", "تم تشغيل الالتزام")?
+    }
+}
+
+fn rule_by_uuid(user_id: i64, uuid: str) -> Option<RuleRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_opt<RuleRow>(
+        "SELECT r.id, r.uuid, r.name, r.type, r.amount_cents, r.frequency, r.start_date, r.end_date, r.is_active, r.auto_generate, r.next_due_at, r.suspended_reason, r.category_id, COALESCE(c.name, 'غير مصنف') AS category_name, r.account_id, a.name AS account_name FROM recurring_rules r JOIN categories c ON r.category_id = c.id JOIN accounts a ON r.account_id = a.id WHERE r.uuid = ? AND r.user_id = ? AND r.deleted_at IS NULL",
+        [sql.text(uuid), sql.int(user_id)],
+    )?
+}
