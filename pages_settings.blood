@@ -1,0 +1,192 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// الإعدادات + الملف الشخصي — مثل SettingsPage.jsx و Profile/Edit.jsx:
+// تخصيص الألوان والمظهر، النسخ الاحتياطي، تحديث الملف وكلمة السر، حذف الحساب.
+// Settings + Profile: colors, theme, backup, account management.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// الألوان القابلة للتخصيص — CUSTOMIZABLE_KEYS في الأصل.
+fn color_keys() -> std.Vec<(str, str, str)> {
+    // (مفتاح، تسمية، قيمة افتراضية)
+    let out: std.Vec<(str, str, str)> = std.Vec.new()
+    out.push(("green".clone(), "اللون الأساسي (دخل / نجاح)".clone(), "#00e676".clone()))
+    out.push(("red".clone(), "لون المصاريف / الخطر".clone(), "#ff5c5c".clone()))
+    out.push(("cyan".clone(), "اللون الثانوي (سماوي)".clone(), "#00d4ff".clone()))
+    out.push(("amber".clone(), "لون التحذير (برتقالي)".clone(), "#ffb74d".clone()))
+    out.push(("gold".clone(), "اللون الذهبي".clone(), "#ffd740".clone()))
+    out.push(("purple".clone(), "اللون البنفسجي".clone(), "#b388ff".clone()))
+    out
+}
+
+pub fn page_settings(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let stats: NavStats = nav_stats(user.id)?
+    let (flash, flash_type): (str, str) = flash_of(ctx)
+    let content: str = build_settings_page(csrf)
+    let page: str = app_shell("/settings", "الإعدادات", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)
+    html_response(200, page)
+}
+
+fn build_settings_page(csrf: str) -> str {
+    let s: str = page_head("الإعدادات", "خصص ألوان موقعك وتجربتك — ينعكس فورًا على كل الصفحات", "")
+    // ── لوحة الألوان ──
+    s.push("<div class=\"card\">\n<div class=\"card-h\"><div class=\"card-t\">🎨 تخصيص الألوان</div><span class=\"pill mono\">COLORS</span></div>\n")
+    s.push("<div style=\"display:flex;flex-direction:column;gap:14px\">\n<div class=\"ar\" style=\"font-size:.75rem;color:var(--t2)\">اختر ألوانك المفضلة — المعاينة تتحدث فورًا، والحفظ يعمّم الألوان على كل الموقع.</div>\n")
+    s.push("<div style=\"display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center\">\n<button type=\"button\" class=\"btn btn-sm\" onclick=\"tfResetColors();location.reload()\">↺ استعادة الافتراضي</button>\n<button type=\"button\" class=\"btn btn-primary btn-sm\" onclick=\"location.reload()\">💾 حفظ وتطبيق</button>\n</div>\n")
+    let keys: std.Vec<(str, str, str)> = color_keys()
+    for i in 0..keys.len() {
+        let (key, label, default): (str, str, str) = keys.get(i) ?? ("", "", "")
+        let input_id: str = "clr-$key"
+        s.push("<div style=\"display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px;border:1px solid var(--b);background:var(--card2)\">\n<div style=\"display:flex;align-items:center;gap:12px;min-width:0\">\n<span id=\"sw-$key\" style=\"width:38px;height:38px;border-radius:6px;border:1px solid ${default}66;background:$default;flex-shrink:0\"></span>\n<div style=\"min-width:0\">\n<div class=\"ar\" style=\"font-size:.8rem;font-weight:600\">$label</div>\n<div class=\"mono\" style=\"font-size:.58rem;letter-spacing:1px;color:var(--t4)\">$key · $default</div>\n</div>\n</div>\n<div style=\"display:flex;align-items:center;gap:8px\">\n<input type=\"color\" value=\"$default\" oninput=\"tfPickColor('$key', this.value);document.getElementById('$input_id').value=this.value;document.getElementById('sw-$key').style.background=this.value\" style=\"height:36px;width:46px;cursor:pointer;border:none;background:transparent;padding:0\">\n<input id=\"$input_id\" type=\"text\" value=\"$default\" class=\"mono\" oninput=\"tfPickColor('$key', this.value);document.getElementById('sw-$key').style.background=this.value\" style=\"font-size:.66rem;padding:6px 8px;border:1px solid var(--b);width:96px;background:var(--card);color:var(--t2);outline:none\">\n</div>\n</div>\n")
+    }
+    // معاينة حية
+    s.push("<div style=\"border:1px solid var(--b);background:var(--card2);padding:16px\">\n<div class=\"mono\" style=\"font-size:.58rem;letter-spacing:2px;color:var(--t4);margin-bottom:12px\">// LIVE PREVIEW</div>\n<div class=\"grid g3\">\n")
+    for i in 0..keys.len() {
+        let (pkey, plabel, pdflt): (str, str, str) = keys.get(i) ?? ("", "", "")
+        s.push("<div id=\"prev-$pkey\" style=\"border:1px solid ${pdflt}55;background:transparent;padding:12px\">\n<div style=\"display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px\"><span class=\"ar\" style=\"font-size:.68rem;font-weight:600;color:$pdflt\">$plabel</span><span style=\"width:12px;height:12px;border-radius:50%;background:$pdflt\"></span></div>\n<div class=\"mono\" style=\"font-size:.6rem;color:var(--t3)\">$pdflt</div>\n<div style=\"height:6px;border-radius:99px;background:${pdflt}22;margin-top:8px\"><div style=\"height:100%;width:65%;border-radius:99px;background:$pdflt\"></div></div>\n</div>\n")
+    }
+    s.push("</div>\n</div>\n</div>\n</div>\n")
+    // ── المظهر ──
+    s.push("<div class=\"card\">\n<div class=\"card-h\"><div class=\"card-t\">🌓 المظهر</div><span class=\"pill mono\">THEME</span></div>\n<div style=\"display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px;border:1px solid var(--b);background:var(--card2)\">\n<div>\n<div class=\"ar\" style=\"font-size:.88rem;font-weight:700\">الوضع الداكن / الفاتح</div>\n<div class=\"ar\" style=\"font-size:.72rem;color:var(--t3);margin-top:4px\">مريح للعين في الإضاءة المنخفضة · واضح في الإضاءة العالية</div>\n</div>\n<button type=\"button\" class=\"btn\" onclick=\"tfToggleTheme()\">🌗 تبديل المظهر</button>\n</div>\n</div>\n")
+    // ── النسخ الاحتياطي ──
+    s.push("<div class=\"card\">\n<div class=\"card-h\"><div class=\"card-t\">💾 النسخ الاحتياطي</div><span class=\"pill mono\">BACKUP & IMPORT</span></div>\n<div style=\"display:flex;flex-direction:column;gap:12px\">\n<div style=\"display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px;border:1px solid var(--b);background:var(--card2)\">\n<div style=\"display:flex;align-items:center;gap:12px\">\n<div style=\"width:40px;height:40px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:rgba(0,230,118,.1);color:var(--green);font-size:18px\">⬇</div>\n<div>\n<div class=\"ar\" style=\"font-size:.82rem;font-weight:600\">تصدير البيانات</div>\n<div class=\"ar\" style=\"font-size:.68rem;color:var(--t4);margin-top:2px\">حمّل نسخة احتياطية كاملة من جميع بياناتك (JSON)</div>\n</div>\n</div>\n<button type=\"button\" class=\"btn btn-primary btn-sm\" onclick=\"window.location='/data/export'\">تصدير</button>\n</div>\n<div style=\"display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px;border:1px solid var(--b);background:var(--card2)\">\n<div style=\"display:flex;align-items:center;gap:12px\">\n<div style=\"width:40px;height:40px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:rgba(0,212,255,.1);color:var(--cyan);font-size:18px\">⬆</div>\n<div>\n<div class=\"ar\" style=\"font-size:.82rem;font-weight:600\">استيراد البيانات</div>\n<div class=\"ar\" style=\"font-size:.68rem;color:var(--t4);margin-top:2px\">استرجع بياناتك من ملف نسخة احتياطية</div>\n</div>\n</div>\n<button type=\"button\" class=\"btn btn-sm\" style=\"border-color:var(--cyan);color:var(--cyan)\" onclick=\"tfImportPick()\">اختر ملف</button>\n</div>\n<div class=\"ar\" style=\"display:flex;gap:8px;align-items:flex-start;padding:12px;border:1px solid rgba(255,183,77,.4);background:rgba(255,183,77,.05);border-radius:8px;font-size:.7rem;color:var(--t3)\">\n<span style=\"color:var(--amber)\">⚠ ملاحظة مهمة:</span> عند الاستيراد، سيتم تحديث البيانات الموجودة بدلاً من تكرارها. المعاملات المصدرة سابقاً لن تتكرر، بل سيتم تحديثها فقط.\n</div>\n</div>\n</div>\n")
+    // ── الحساب ──
+    s.push("<div class=\"card\">\n<div class=\"card-h\"><div class=\"card-t\">👤 الحساب</div><span class=\"pill mono\">ACCOUNT</span></div>\n<div style=\"display:flex;flex-direction:column;gap:8px\">\n<a href=\"/profile\" style=\"display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px;border:1px solid var(--b);background:var(--card2);text-decoration:none;transition:background .15s\" onmouseover=\"this.style.background='rgba(255,255,255,.04)'\" onmouseout=\"this.style.background='var(--card2)'\">\n<div>\n<div class=\"ar\" style=\"font-size:.82rem;font-weight:600;color:var(--t1)\">تغيير كلمة المرور ومعلومات الحساب</div>\n<div class=\"ar\" style=\"font-size:.68rem;color:var(--t4);margin-top:2px\">حدّث ملفك الشخصي وكلمة مرورك</div>\n</div>\n<span class=\"mono\" style=\"color:var(--t4)\">←</span>\n</a>\n<a href=\"/profile#delete\" style=\"display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px;border:1px solid rgba(255,92,92,.3);background:rgba(255,92,92,.05);text-decoration:none\">\n<div>\n<div class=\"ar\" style=\"font-size:.82rem;font-weight:600;color:var(--red)\">حذف الحساب</div>\n<div class=\"ar\" style=\"font-size:.68rem;color:var(--t4);margin-top:2px\">حذف نهائي لجميع بياناتك (لا يمكن التراجع)</div>\n</div>\n<span class=\"mono\" style=\"color:var(--red)\">←</span>\n</a>\n</div>\n</div>\n")
+    s
+}
+
+// ── الملف الشخصي ──
+
+pub fn page_profile(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let stats: NavStats = nav_stats(user.id)?
+    let (flash, flash_type): (str, str) = flash_of(ctx)
+    let content: str = build_profile_page(user, csrf)
+    let page: str = app_shell("/profile", "الملف الشخصي", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)
+    html_response(200, page)
+}
+
+fn build_profile_page(user: UserInfo, csrf: str) -> str {
+    let user_ic: str = icon("user")
+    let s: str = page_head("الملف الشخصي", "PROFILE SETTINGS // MANAGE YOUR ACCOUNT", "")
+    let username_esc: str = esc(user.username)
+    let email_esc: str = esc(user.email)
+    let initials: str = initials_of(user.username)
+    let f_user: str = field("اسم المستخدم", "username", "text", username_esc, "مثال: mohammed_alamine", "")
+    let f_mail: str = field("البريد الإلكتروني", "email", "email", email_esc, "", "")
+    let f_cur: str = field("كلمة السر الحالية", "current_password", "password", "", "", "")
+    let f_new: str = field("كلمة السر الجديدة", "password", "password", "", "", "")
+    let f_conf: str = field("تأكيد كلمة السر", "password_confirmation", "password", "", "", "")
+    s.push("<div style=\"max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:16px\">\n")
+    // ── الملف الشخصي ──
+    s.push("<div class=\"card\">\n<div class=\"card-h\"><div class=\"card-t\">👤 الملف الشخصي</div><span class=\"pill mono\">PROFILE</span></div>\n<form method=\"post\" action=\"/profile\" style=\"padding:20px;display:flex;flex-direction:column;gap:16px\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<div style=\"display:flex;align-items:center;gap:16px;flex-wrap:wrap\">\n<span style=\"width:64px;height:64px;display:flex;align-items:center;justify-content:center;border-radius:50%;border:2px solid rgba(0,230,118,.35);background:rgba(0,230,118,.1);color:var(--green)\"><span class=\"mono\" style=\"font-size:1.1rem;font-weight:700\">$initials</span></span>\n<div>\n<div class=\"ar\" style=\"font-size:.8rem;font-weight:700\">الصورة الشخصية</div>\n<div class=\"ar\" style=\"font-size:.68rem;color:var(--t3);margin-top:2px\">حروفك الأولى — $username_esc</div>\n</div>\n</div>\n<div style=\"border-top:1px solid var(--b)\"></div>\n$f_user\n$f_mail\n<div style=\"display:flex;justify-content:flex-end\">\n<button class=\"btn btn-primary btn-sm\" type=\"submit\">💾 حفظ التغييرات</button>\n</div>\n</form>\n</div>\n")
+    // ── تحديث كلمة السر ──
+    s.push("<div class=\"card\">\n<div class=\"card-h\"><div class=\"card-t\">🛡 تحديث كلمة السر</div><span class=\"pill mono\">SECURITY</span></div>\n<form method=\"post\" action=\"/profile/password\" style=\"padding:20px;display:flex;flex-direction:column;gap:16px\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n$f_cur\n$f_new\n$f_conf\n<div class=\"ar\" style=\"font-size:.72rem;color:var(--t3)\">تأكد أن كلمة السر الجديدة طويلة وآمنة (8 أحرف على الأقل).</div>\n<div style=\"display:flex;justify-content:flex-end\">\n<button class=\"btn btn-primary btn-sm\" type=\"submit\">🔑 تحديث كلمة السر</button>\n</div>\n</form>\n</div>\n")
+    // ── حذف الحساب ──
+    s.push("<div class=\"card\" id=\"delete\">\n<div class=\"card-h\"><div class=\"card-t\" style=\"color:var(--red)\">🗑 حذف الحساب</div><span class=\"pill mono\" style=\"color:var(--red);border-color:rgba(255,92,92,.4)\">DANGER ZONE</span></div>\n<div style=\"padding:16px;display:flex;flex-direction:column;gap:12px\">\n<div class=\"ar\" style=\"font-size:.78rem;line-height:1.8;color:var(--t3)\">بمجرد حذف حسابك، ستفقد بشكل دائم: <span class=\"mono\" style=\"color:var(--red);font-size:.7rem\">الحسابات · العمليات · الميزانيات · الأهداف · الإعدادات</span>. هذا الإجراء غير قابل للتراجع.</div>\n<details>\n<summary class=\"btn btn-sm\" style=\"border-color:var(--red);color:var(--red);width:fit-content;cursor:pointer\">أنا متأكد — أريد حذف حسابي</summary>\n<form method=\"post\" action=\"/profile/delete\" style=\"margin-top:12px;display:flex;flex-direction:column;gap:10px\" data-confirm=\"سيُحذف حسابك وكل بياناتك نهائياً. متابعة؟\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<div class=\"field\"><label class=\"mono\" style=\"font-size:.65rem;letter-spacing:2px;color:var(--t3)\">// كلمة السر للتأكيد</label><input type=\"password\" name=\"password\" required style=\"width:100%;background:var(--card2);border:1px solid var(--b);color:var(--t1);padding:10px 12px;outline:none;font-family:inherit\"></div>\n<button class=\"btn btn-sm\" type=\"submit\" style=\"border-color:var(--red);background:var(--red);color:#fff\">حذف حسابي نهائياً</button>\n</form>\n</details>\n</div>\n</div>\n")
+    s.push("</div>\n")
+    s
+}
+
+/// تحديث معلومات الملف الشخصي — مثل ProfileController::update.
+pub fn handle_profile_update(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let pairs: std.Vec<(str, str)> = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+    let username: str = form_str(pairs, "username")
+    let email: str = form_str(pairs, "email")
+    if username.len() == 0 || username.len() > 255 {
+        return back_with_err(ctx, "/profile", "اسم المستخدم مطلوب (255 حرفاً كحد أقصى)")?
+    }
+    if !valid_email(email) {
+        return back_with_err(ctx, "/profile", "البريد الإلكتروني غير صالح")?
+    }
+    // التفرد
+    let dup_name: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM users WHERE username = ? AND id != ?", [sql.text(username), sql.int(user.id)])?
+    if dup_name > 0 {
+        return back_with_err(ctx, "/profile", "اسم المستخدم مستخدم مسبقاً")?
+    }
+    let dup_email: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM users WHERE email = ? AND id != ?", [sql.text(email), sql.int(user.id)])?
+    if dup_email > 0 {
+        return back_with_err(ctx, "/profile", "البريد الإلكتروني مستخدم مسبقاً")?
+    }
+    let _ = sql.exec("UPDATE users SET username = ?, email = ?, updated_at = ? WHERE id = ?", [sql.text(username), sql.text(email), sql.text(now_stamp()), sql.int(user.id)])?
+    back_with_ok(ctx, "/profile", "تم حفظ التغييرات")?
+}
+
+/// تحديث كلمة السر — مثل PasswordController.
+pub fn handle_password_update(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, crypto.Crypto } fails { sql.Error, crypto.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let pairs: std.Vec<(str, str)> = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+    let current: str = form_str(pairs, "current_password")
+    let password: str = form_str(pairs, "password")
+    let confirmation: str = form_str(pairs, "password_confirmation")
+    if password.len() < 8 {
+        return back_with_err(ctx, "/profile", "كلمة السر الجديدة يجب أن تكون 8 أحرف على الأقل")?
+    }
+    if password != confirmation {
+        return back_with_err(ctx, "/profile", "تأكيد كلمة السر غير مطابق")?
+    }
+    // التحقق من كلمة السر الحالية
+    let stored: Option<PwdRow> = sql.query_opt<PwdRow>("SELECT password AS hash FROM users WHERE id = ?", [sql.int(user.id)])?
+    let .Some(hash_row) = stored else {
+        return back_with_err(ctx, "/profile", "تعذر العثور على الحساب")?
+    }
+    let hash: str = hash_row.hash
+    if !verify_password(current, hash)? {
+        return back_with_err(ctx, "/profile", "كلمة السر الحالية غير صحيحة")?
+    }
+    let new_hash: str = hash_password(password)?
+    let _ = sql.exec("UPDATE users SET password = ?, updated_at = ? WHERE id = ?", [sql.text(new_hash), sql.text(now_stamp()), sql.int(user.id)])?
+    back_with_ok(ctx, "/profile", "تم تحديث كلمة السر")?
+}
+
+/// حذف الحساب نهائياً — مثل ProfileController::destroy.
+pub fn handle_profile_destroy(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, crypto.Crypto } fails { sql.Error, crypto.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let pairs: std.Vec<(str, str)> = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+    let password: str = form_str(pairs, "password")
+    let stored: Option<PwdRow> = sql.query_opt<PwdRow>("SELECT password AS hash FROM users WHERE id = ?", [sql.int(user.id)])?
+    let .Some(hash_row) = stored else {
+        return back_with_err(ctx, "/profile", "تعذر العثور على الحساب")?
+    }
+    let hash: str = hash_row.hash
+    if !verify_password(password, hash)? {
+        return back_with_err(ctx, "/profile#delete", "كلمة السر غير صحيحة")?
+    }
+    // حذف كل بيانات المستخدم (بترتيب المفاتيح الأجنبية)
+    let uid: i64 = user.id
+    let _ = sql.exec("DELETE FROM agent_messages WHERE conversation_id IN (SELECT id FROM agent_conversations WHERE user_id = ?)", [sql.int(uid)])?
+    let _ = sql.exec("DELETE FROM agent_conversations WHERE user_id = ?", [sql.int(uid)])?
+    let _ = sql.exec("DELETE FROM pending_actions WHERE user_id = ?", [sql.int(uid)])?
+    let _ = sql.exec("DELETE FROM agent_memories WHERE user_id = ?", [sql.int(uid)])?
+    let _ = sql.exec("DELETE FROM recurring_occurrences WHERE recurring_rule_id IN (SELECT id FROM recurring_rules WHERE user_id = ?)", [sql.int(uid)])?
+    let _ = sql.exec("DELETE FROM recurring_rules WHERE user_id = ?", [sql.int(uid)])?
+    let _ = sql.exec("DELETE FROM transactions WHERE user_id = ?", [sql.int(uid)])?
+    let _ = sql.exec("DELETE FROM transfers WHERE user_id = ?", [sql.int(uid)])?
+    let _ = sql.exec("DELETE FROM budgets WHERE user_id = ?", [sql.int(uid)])?
+    let _ = sql.exec("DELETE FROM financial_goals WHERE user_id = ?", [sql.int(uid)])?
+    let _ = sql.exec("DELETE FROM notifications WHERE user_id = ?", [sql.int(uid)])?
+    let _ = sql.exec("DELETE FROM categories WHERE user_id = ? AND is_system = 0", [sql.int(uid)])?
+    let _ = sql.exec("DELETE FROM accounts WHERE user_id = ?", [sql.int(uid)])?
+    let _ = sql.exec("DELETE FROM sessions WHERE user_id = ?", [sql.int(uid)])?
+    let _ = sql.exec("DELETE FROM users WHERE id = ?", [sql.int(uid)])?
+    // خروج + توجيه للصفحة الرئيسية
+    let (ck, cv): (str, str) = clear_session_cookie()
+    redirect("/").with_header(ck, cv)
+}
+
+@derive(sql.Row)
+struct PwdRow {
+    hash: str,
+}

@@ -85,7 +85,7 @@ fn nav_item(href: str, label: str, icon_name: str, active: str, badge: str) -> s
     "<a class=\"$cls\" href=\"$href\">$ic<span class=\"nav-label\">$label</span>$badge_html</a>"
 }
 
-fn initials_of(name: str) -> str {
+pub fn initials_of(name: str) -> str {
     if name.len() == 0 {
         return "U"
     }

@@ -303,7 +303,7 @@ pub const APP_JS: str = r###"(function () {
   window.tfApplyColors = function () {
     var cur = {};
     try { cur = JSON.parse(localStorage.getItem("tf_custom_colors") || "{}"); } catch (x) {}
-    var map = { green: "--green", red: "--red", cyan: "--cyan", gold: "--gold" };
+    var map = { green: "--green", red: "--red", cyan: "--cyan", amber: "--amber", gold: "--gold", purple: "--purple" };
     for (var k in map) { if (cur[k]) { document.documentElement.style.setProperty(map[k], cur[k]); } }
   };
 

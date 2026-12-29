@@ -331,6 +331,38 @@ fn dispatch(req: http.Request, ctx: Ctx) -> http.Response
             }
             handle_import(req, ctx)?
         }
+        48u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            let csrf: str = csrf_of(ctx)
+            page_settings(q, ctx, csrf)?
+        }
+        49u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            let csrf: str = csrf_of(ctx)
+            page_profile(q, ctx, csrf)?
+        }
+        50u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_profile_update(req, ctx)?
+        }
+        51u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_password_update(req, ctx)?
+        }
+        65u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_profile_destroy(req, ctx)?
+        }
         54u32 => {
             if require_login(ctx) is .Some(r) {
                 return r
@@ -458,6 +490,11 @@ pub layer TrackApp: http.App
         b.add_endpoint(http.get_route("/analytics"), 43u32)?
         b.add_endpoint(http.get_route("/data/export"), 52u32)?
         b.add_endpoint(http.post_route("/data/import"), 53u32)?
+        b.add_endpoint(http.get_route("/settings"), 48u32)?
+        b.add_endpoint(http.get_route("/profile"), 49u32)?
+        b.add_endpoint(http.post_route("/profile"), 50u32)?
+        b.add_endpoint(http.post_route("/profile/password"), 51u32)?
+        b.add_endpoint(http.post_route("/profile/delete"), 65u32)?
         b.add_endpoint(http.get_route("/agent"), 54u32)?
         b.add_endpoint(http.post_route("/agent"), 55u32)?
         b.add_endpoint(http.get_route("/agent/{uuid}"), 56u32)?
