@@ -1,0 +1,281 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// عميل Gemini — مثل GeminiAgentService: POST {base}/interactions مع أدوات
+// (function calling) وحلقة جولات (حد أقصى 6) وجولة أخيرة بلا أدوات عند النفاد،
+// مع إعادة محاولة تلقائية عند 429/500 وجمع التكلفة التراكمية.
+// Gemini client: interactions endpoint, tool-calling rounds, retries.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// إعدادات Gemini — مثل config/agent.php. قيم ثابتة تُقرأ من البيئة عند
+/// الإقلاع (std.sys.Env غير قابل للمشاركة مع عمال الخادم).
+pub shareable service AgentCfg {
+    fn gemini_base() -> str
+    fn gemini_model() -> str
+    fn gemini_api_key() -> str
+    fn gemini_timeout_ms() -> u64
+}
+
+pub layer AgentCfg.Live(move base: str, move model: str, move key: str, move timeout_ms: u64): AgentCfg {
+    fn gemini_base() -> str { base.clone() }
+    fn gemini_model() -> str { model.clone() }
+    fn gemini_api_key() -> str { key.clone() }
+    fn gemini_timeout_ms() -> u64 { timeout_ms }
+}
+
+/// استدعاء أداة واحد مستخرج من خطوات الرد.
+pub struct AgentToolCall {
+    pub id: str,
+    pub name: str,
+    pub args_json: str,
+}
+
+/// رد جولة واحدة من Gemini.
+pub struct GeminiReply {
+    pub interaction_id: str,
+    pub text: str,
+    pub calls: std.Vec<AgentToolCall>,
+    pub total_tokens: i64,
+}
+
+/// تعريفات الأدوات المرسلة إلى Gemini — مثل AgentToolRegistry::declarations().
+pub const AGENT_TOOLS_JSON: str = r#"[{"type":"function","name":"load_skill","description":"حمّل مهارة متخصصة قبل الإجابة على سؤال يدخل في مجالها. استدعها أولاً وبدون تردد — التكلفة زهيدة مقارنة بإجابة خاطئة.","parameters":{"type":"object","properties":{"skill":{"type":"string","enum":["core-advisor","money-psychology","investing","wealth-building","debt","reporting"],"description":"اسم المهارة المطلوبة."}},"required":["skill"]}},{"type":"function","name":"get_financial_summary","description":"ملخص مالي (دخل، مصروف، صافي، معدل ادخار) لفترة.","parameters":{"type":"object","properties":{"range":{"type":"string","enum":["7d","30d","90d","month","year","custom"],"description":"الفترة، الافتراضي 30d"},"from":{"type":"string","description":"تاريخ البداية Y-m-d عند range=custom"},"to":{"type":"string","description":"تاريخ النهاية Y-m-d عند range=custom"}},"required":[]}},{"type":"function","name":"get_account_balances","description":"أرصدة كل الحسابات والمجموع.","parameters":{"type":"object","properties":{},"required":[]}},{"type":"function","name":"get_top_categories","description":"أعلى التصنيفات إنفاقاً في فترة.","parameters":{"type":"object","properties":{"range":{"type":"string","description":"الفترة، الافتراضي 30d"},"limit":{"type":"integer","description":"عدد التصنيفات، الافتراضي 5"}},"required":[]}},{"type":"function","name":"get_budget_status","description":"حالة الميزانيات: المصروف، المتبقي، النسبة، التوقع.","parameters":{"type":"object","properties":{"month":{"type":"string","description":"الشهر بصيغة Y-m، الافتراضي الشهر الحالي"}},"required":[]}},{"type":"function","name":"get_recent_transactions","description":"آخر المعاملات المسجلة.","parameters":{"type":"object","properties":{"limit":{"type":"integer","description":"العدد، الافتراضي 10"}},"required":[]}},{"type":"function","name":"get_spending_trend","description":"اتجاه الدخل والمصروف لآخر 3 أشهر.","parameters":{"type":"object","properties":{},"required":[]}},{"type":"function","name":"get_available_categories","description":"التصنيفات المتاحة (نظامية + شخصية) مع معرّفاتها.","parameters":{"type":"object","properties":{},"required":[]}},{"type":"function","name":"search_transactions","description":"بحث مفلتر في المعاملات. استعملها قبل أي سؤال عن معاملة بعينها أو تاجر بعينه.","parameters":{"type":"object","properties":{"query":{"type":"string","description":"نص للبحث في الوصف/الملاحظات/الوسوم"},"category_id":{"type":"integer","description":"تصفية بتصنيف"},"account_id":{"type":"integer","description":"تصفية بحساب"},"type":{"type":"string","enum":["income","expense"],"description":"النوع"},"min_amount":{"type":"number","description":"حد أدنى للمبلغ"},"max_amount":{"type":"number","description":"حد أقصى للمبلغ"},"from":{"type":"string","description":"من تاريخ Y-m-d"},"to":{"type":"string","description":"إلى تاريخ Y-m-d"},"limit":{"type":"integer","description":"الافتراضي 25، الأقصى 100"}},"required":[]}},{"type":"function","name":"get_cashflow_forecast","description":"توقع الرصيد اليومي للأيام القادمة اعتماداً على الالتزامات المتكررة ومتوسط الإنفاق. يرجّع تاريخ نفاد السيولة إن وُجد.","parameters":{"type":"object","properties":{"days":{"type":"integer","description":"أفق التوقع بالأيام، الافتراضي 30"}},"required":[]}},{"type":"function","name":"get_recurring_expenses","description":"الاشتراكات والالتزامات المتكررة المكتشفة، مع التكلفة الشهرية والسنوية وتاريخ آخر ظهور.","parameters":{"type":"object","properties":{"include_inactive":{"type":"boolean","description":"تضمين ما توقف منذ أكثر من 60 يوماً"}},"required":[]}},{"type":"function","name":"detect_anomalies","description":"معاملات شاذة مقارنة بالسلوك المعتاد (مبلغ غير مألوف، تصنيف غير معتاد، تكرار مفاجئ، احتمال ازدواجية).","parameters":{"type":"object","properties":{"range":{"type":"string","description":"الفترة، الافتراضي 30d"}},"required":[]}},{"type":"function","name":"get_category_drift","description":"تغيّر حصة كل تصنيف من إجمالي المصروف عبر الأشهر — لكشف العادات الجديدة الصامتة.","parameters":{"type":"object","properties":{"months":{"type":"integer","description":"عدد الأشهر للمقارنة، الافتراضي 6"}},"required":[]}},{"type":"function","name":"get_savings_rate_history","description":"معدل الادخار الشهري عبر الزمن مع المتوسط والاتجاه.","parameters":{"type":"object","properties":{"months":{"type":"integer","description":"الافتراضي 12"}},"required":[]}},{"type":"function","name":"get_emergency_fund_status","description":"تغطية صندوق الطوارئ بالأشهر: السيولة المتاحة ÷ متوسط المصروف الشهري.","parameters":{"type":"object","properties":{},"required":[]}},{"type":"function","name":"get_income_stability","description":"استقرار الدخل: عدد المصادر، الانحراف المعياري، أدنى شهر، نسبة أكبر مصدر. مهمة للدخل غير المنتظم.","parameters":{"type":"object","properties":{"months":{"type":"integer","description":"الافتراضي 6"}},"required":[]}},{"type":"function","name":"get_debt_overview","description":"ملخص الديون والأقساط: الرصيد المتبقي، القسط، التكلفة، المدة، نسبة عبء الدين من الدخل.","parameters":{"type":"object","properties":{},"required":[]}},{"type":"function","name":"get_goal_progress","description":"تقدّم الأهداف المالية: المدخر، المتبقي، المطلوب شهرياً، وهل التاريخ المستهدف ما زال واقعياً.","parameters":{"type":"object","properties":{"goal_id":{"type":"integer","description":"هدف محدد، أو اتركه فارغاً لكل الأهداف"}},"required":[]}},{"type":"function","name":"analyze_spending_behavior","description":"تحليل سلوكي: أثر الراتب، الإنفاق الليلي، نهاية الأسبوع، تسريب المبالغ الصغيرة، العناقيد العاطفية، تضخم نمط الحياة، فجوات التسجيل. استعملها قبل أي تحليل نفسي مالي.","parameters":{"type":"object","properties":{"months":{"type":"integer","description":"الافتراضي 6"}},"required":[]}},{"type":"function","name":"get_financial_health_score","description":"مؤشر الصحة المالية من 100 بأبعاده الخمسة وأضعف بُعد.","parameters":{"type":"object","properties":{},"required":[]}},{"type":"function","name":"simulate_scenario","description":"محاكاة «ماذا لو»: أثر تغيير على الرصيد ومعدل الادخار وتاريخ بلوغ الأهداف.","parameters":{"type":"object","properties":{"changes":{"type":"array","description":"قائمة التغييرات المفترضة","items":{"type":"object","properties":{"kind":{"type":"string","enum":["income_change","expense_change","category_cap","one_time","monthly_saving"],"description":"نوع التغيير"},"category_id":{"type":"integer","description":"عند تغيير تصنيف بعينه"},"amount":{"type":"number","description":"المبلغ الشهري أو المفرد بالدرهم"}}}},"months":{"type":"integer","description":"أفق المحاكاة بالأشهر، الافتراضي 12"}},"required":[]}},{"type":"function","name":"compare_periods","description":"مقارنة فترتين متساويتين في الطول عبر كل المؤشرات والتصنيفات.","parameters":{"type":"object","properties":{"period_a_from":{"type":"string","description":"Y-m-d"},"period_a_to":{"type":"string","description":"Y-m-d"},"period_b_from":{"type":"string","description":"Y-m-d"},"period_b_to":{"type":"string","description":"Y-m-d"}},"required":[]}},{"type":"function","name":"recall_facts","description":"استرجاع ما حُفظ سابقاً عن المستخدم (أهدافه، تحمّله للمخاطرة، أنماطه، ما جرّبه). استدعها في بداية أي محادثة تحليلية.","parameters":{"type":"object","properties":{"topic":{"type":"string","description":"موضوع للتصفية، اتركه فارغاً لكل شيء"}},"required":[]}},{"type":"function","name":"get_today_date","description":"تاريخ اليوم الحالي للنظام: صيغة ISO وصيغة عربية مقروءة مع اسم اليوم والشهر والسنة والمنطقة الزمنية. استدعها دائماً قبل تحديد transaction_date لأي معاملة أو قبل أي مقارنة زمنية.","parameters":{"type":"object","properties":{},"required":[]}},{"type":"function","name":"propose_action","description":"اقترح إجراءً يغيّر البيانات. لا ينفّذ شيئاً — يعرض على المستخدم بطاقة تأكيد مع تحليل الأثر. هذه هي الطريقة الوحيدة لأي كتابة.","parameters":{"type":"object","properties":{"action_type":{"type":"string","enum":["create_transaction","create_category","create_budget","update_budget","update_transaction","create_goal","update_goal","contribute_to_goal","create_recurring_rule","bulk_categorize","split_transaction","cancel_subscription","create_reminder"],"description":"نوع الإجراء المطلوب"},"payload":{"type":"object","description":"حقول الإجراء. استعمل معرّفات حقيقية من أدوات القراءة، لا تخترعها."},"reason":{"type":"string","description":"جملة واحدة تشرح للمستخدم لماذا تقترح هذا"}},"required":[]}},{"type":"function","name":"remember_fact","description":"احفظ معلومة دائمة عن المستخدم تفيد المحادثات القادمة. لا تحفظ بيانات حساسة ولا أرقام يمكن حسابها من قاعدة البيانات.","parameters":{"type":"object","properties":{"key":{"type":"string","description":"مفتاح قصير، مثل: risk_tolerance / dominant_money_script / tried_interventions"},"value":{"type":"string","description":"القيمة بصياغة مختصرة"}},"required":[]}},{"type":"function","name":"create_chart","description":"أرجِع مواصفة رسم بياني ليعرضه التطبيق داخل المحادثة.","parameters":{"type":"object","properties":{"type":{"type":"string","enum":["line","bar","grouped_bar","pie","progress"],"description":"نوع الرسم"},"title":{"type":"string","description":"عنوان يتضمن الفترة"},"labels":{"type":"array","items":{"type":"string"},"description":"تسميات المحور الأفقي"},"series":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string","description":"اسم السلسلة"},"values":{"type":"array","items":{"type":"number"}}}}}},"required":[]}}]"#
+
+/// ترميز قيمة JSON عامة إلى نص — لإعادة إخراج معاملات الاستدعاء.
+pub fn jv_encode(v: view std.json.Value) -> str {
+    let out: str = ""
+    jv_encode_into(v, mut out)
+    out
+}
+
+fn jv_encode_into(v: view std.json.Value, mut out: str) {
+    match v {
+        .Null => out.push("null")
+        .Bool { value } => {
+            if value {
+                out.push("true")
+            } else {
+                out.push("false")
+            }
+        }
+        .Number { value } => out.push(value.text)
+        .Str { value } => {
+            out.push("\"")
+            json_escape(mut out, value)
+            out.push("\"")
+        }
+        .List { items } => {
+            out.push("[")
+            for i in 0..items.len() {
+                if i > 0 {
+                    out.push(",")
+                }
+                jv_encode_into(items.get(i), mut out)
+            }
+            out.push("]")
+        }
+        .Object { keys, values } => {
+            out.push("{")
+            let n: u64 = std.num.min<u64>(keys.len(), values.len())
+            for i in 0..n {
+                if i > 0 {
+                    out.push(",")
+                }
+                out.push("\"")
+                json_escape(mut out, keys.get(i))
+                out.push("\":")
+                jv_encode_into(values.get(i), mut out)
+            }
+            out.push("}")
+        }
+    }
+}
+
+/// قراءة حقل نصي من قيمة JSON.
+pub fn jv_get_str(v: view std.json.Value, key: str) -> str {
+    match v.get_view(key) {
+        .Some(field) => match field {
+            .Str { value } => value.clone()
+            _ => ""
+        }
+        .None => ""
+    }
+}
+
+/// قراءة حقل رقمي صحيح.
+pub fn jv_get_i64(v: view std.json.Value, key: str) -> i64 {
+    match v.get_view(key) {
+        .Some(field) => match field {
+            .Number { value } => std.num.parse_i64(value.text) ?? 0
+            .Str { value } => std.num.parse_i64(value) ?? 0
+            _ => 0
+        }
+        .None => 0
+    }
+}
+
+/// قراءة حقل عشري.
+pub fn jv_get_f64(v: view std.json.Value, key: str) -> f64 {
+    match v.get_view(key) {
+        .Some(field) => match field {
+            .Number { value } => std.num.parse_f64(value.text) ?? 0.0
+            .Str { value } => std.num.parse_f64(value) ?? 0.0
+            _ => 0.0
+        }
+        .None => 0.0
+    }
+}
+
+/// قراءة حقل منطقي.
+pub fn jv_get_bool(v: view std.json.Value, key: str) -> bool {
+    match v.get_view(key) {
+        .Some(field) => match field {
+            .Bool { value } => value
+            _ => false
+        }
+        .None => false
+    }
+}
+
+/// هل الحقل موجوداً؟
+pub fn jv_has(v: view std.json.Value, key: str) -> bool {
+    match v.get_view(key) {
+        .Some(_) => true
+        .None => false
+    }
+}
+
+/// رد جولة واحدة من تحليل استجابة Gemini — مثل GeminiAgentService::send.
+fn gemini_call(input_json: str, tools_json: str, prev_id: str) -> GeminiReply needs { http.Client, AgentCfg } fails { http.ClientError, http.InvalidHeader, std.json.Bad } {
+    let key: str = AgentCfg.gemini_api_key()
+    if key.len() == 0 {
+        fail std.json.Bad { at: 0, field: .None, expected: "GEMINI_API_KEY", found: .Missing }
+    }
+    let model: str = AgentCfg.gemini_model()
+    let base: str = AgentCfg.gemini_base()
+    let url: str = "$base/interactions"
+    let j: str = "{\"model\": \"$model\", \"input\": $input_json"
+    if tools_json.len() > 0 {
+        j.push(", \"tools\": $tools_json")
+    }
+    if prev_id.len() > 0 {
+        j.push(", \"previous_interaction_id\": \"$prev_id\"")
+    }
+    let sys_v: str = SYSTEM_INSTRUCTION.clone()
+    j.push(", \"system_instruction\": \"")
+    json_escape(mut j, sys_v)
+    j.push("\"}")
+    let timeout_ms: u64 = AgentCfg.gemini_timeout_ms()
+    let req: http.ClientRequest = http.ClientRequest.post(url)
+        .with_header("x-goog-api-key", key)?
+        .with_header("content-type", "application/json")?
+        .with_json_body(j)
+        .with_timeout(http.ClientTimeout { total_ms: timeout_ms, ..http.ClientTimeout.default() })
+        .with_max_response_bytes(2u64 * 1024u64 * 1024u64)
+    let resp: http.ClientResponse = http.Client.execute(req)?.filter_status_ok()?
+    let body: str = resp.text()?
+    gemini_parse(body)?
+}
+
+/// إعادة المحاولة التلقائية عند فشل الاتصال — 3 محاولات (مثل الأصل عند 429/500).
+fn gemini_attempt(input_json: str, tools_json: str, prev_id: str, retries: i64) -> GeminiReply needs { http.Client, AgentCfg } fails { http.ClientError, http.InvalidHeader, std.json.Bad } {
+    if retries <= 0 {
+        return gemini_call(input_json, tools_json, prev_id)?
+    }
+    try {
+        gemini_call(input_json, tools_json, prev_id)?
+    } catch {
+        http.ClientError.Request { .. } | http.ClientError.Response { .. } => gemini_attempt(input_json, tools_json, prev_id, retries - 1)?
+        http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => gemini_attempt(input_json, tools_json, prev_id, retries - 1)?
+        std.json.Bad { .. } => gemini_attempt(input_json, tools_json, prev_id, retries - 1)?
+    }
+}
+
+fn gemini_send_retry(input_json: str, tools_json: str, prev_id: str) -> GeminiReply needs { http.Client, AgentCfg } fails { http.ClientError, http.InvalidHeader, std.json.Bad } {
+    gemini_attempt(input_json, tools_json, prev_id, 3)?
+}
+
+/// تحليل استجابة /interactions: النص، الخطوات (function_call)، الاستخدام.
+fn gemini_parse(body: str) -> GeminiReply fails { std.json.Bad } {
+    let v: std.json.Value = std.json.Value.parse(body)?
+    let out: GeminiReply = GeminiReply { interaction_id: "", text: "", calls: std.Vec.new(), total_tokens: 0 }
+    match v.get_view("id") {
+        .Some(id_v) => match id_v {
+            .Str { value } => out.interaction_id = value.clone()
+            _ => ()
+        }
+        .None => ()
+    }
+    // output_text أو أول model_output نصي في الخطوات
+    match v.get_view("output_text") {
+        .Some(t_v) => match t_v {
+            .Str { value } => out.text = value.clone()
+            _ => ()
+        }
+        .None => ()
+    }
+    // الاستخدام
+    let usage_tokens: i64 = jv_usage_tokens(v)
+    out.total_tokens = usage_tokens
+    // الخطوات: استخراج function_call
+    match v.get_view("steps") {
+        .Some(steps_v) => {
+            let count: u64 = steps_v.len()
+            for i in 0..count {
+                match steps_v.at_view(i) {
+                    .Some(step) => {
+                        let step_type: str = jv_get_str(step, "type")
+                        if step_type == "function_call" {
+                            let call_name: str = jv_get_str(step, "name")
+                            if call_name.len() == 0 {
+                                continue
+                            }
+                            let call_id: str = jv_get_str(step, "id")
+                            let args_json: str = ""
+                            match step.get_view("arguments") {
+                                .Some(args_v) => args_json = jv_encode(args_v)
+                                .None => args_json = "{}"
+                            }
+                            out.calls.push(AgentToolCall { id: call_id, name: call_name, args_json: args_json })
+                        } else if step_type == "model_output" && out.text.len() == 0 {
+                            // أول نص نموذجي إن كان output_text فارغاً
+                            match step.get_view("content") {
+                                .Some(blocks_v) => {
+                                    let blocks_n: u64 = blocks_v.len()
+                                    for k in 0..blocks_n {
+                                        match blocks_v.at_view(k) {
+                                            .Some(block) => {
+                                                if jv_get_str(block, "type") == "text" {
+                                                    let t: str = jv_get_str(block, "text")
+                                                    if t.len() > 0 {
+                                                        out.text = t
+                                                        break
+                                                    }
+                                                }
+                                            }
+                                            .None => ()
+                                        }
+                                    }
+                                }
+                                .None => ()
+                            }
+                        }
+                    }
+                    .None => ()
+                }
+            }
+        }
+        .None => ()
+    }
+    out
+}
+
+fn jv_usage_tokens(v: view std.json.Value) -> i64 {
+    match v.get_view("usage") {
+        .Some(u) => jv_get_i64(u, "total_tokens")
+        .None => match v.get_view("usage_metadata") {
+            .Some(u) => jv_get_i64(u, "total_tokens")
+            .None => 0
+        }
+    }
+}

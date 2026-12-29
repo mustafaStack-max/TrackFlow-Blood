@@ -64,8 +64,8 @@ fn require_login(ctx: Ctx) -> Option<http.Response> {
 
 /// توزيع الطلبات على المعالجات (رقم الطريق = ترتيب التسجيل).
 fn dispatch(req: http.Request, ctx: Ctx) -> http.Response
-    needs { sql.Db, crypto.Crypto, std.sys.Clock, std.sys.Random }
-    fails { sql.Error, crypto.Error, std.os.Errno }
+    needs { http.Client, AgentCfg, sql.Db, crypto.Crypto, std.sys.Clock, std.sys.Random }
+    fails { sql.Error, crypto.Error, std.os.Errno, http.ClientError, http.InvalidHeader, std.json.Bad }
 {
     let q: str = std.bytes.to_str(req.query()) ?? ""
     let method: str = method_str(req.method())
@@ -331,6 +331,56 @@ fn dispatch(req: http.Request, ctx: Ctx) -> http.Response
             }
             handle_import(req, ctx)?
         }
+        54u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            let csrf: str = csrf_of(ctx)
+            page_agent_index(q, ctx, csrf)?
+        }
+        55u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_agent_create(req, ctx)?
+        }
+        56u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            let csrf: str = csrf_of(ctx)
+            page_agent_show(req, ctx, csrf)?
+        }
+        57u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_agent_chat(req, ctx)?
+        }
+        58u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_agent_close(req, ctx)?
+        }
+        59u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_agent_destroy(req, ctx)?
+        }
+        60u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_agent_approve(req, ctx)?
+        }
+        61u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_agent_reject(req, ctx)?
+        }
         62u32 => http.Response.text(200, APP_CSS.clone()).with_content_type("text/css; charset=utf-8")
         63u32 => http.Response.text(200, APP_JS.clone()).with_content_type("application/javascript; charset=utf-8")
         _ => not_found(ctx),
@@ -358,7 +408,7 @@ fn not_found(ctx: Ctx) -> http.Response {
 
 /// خدمة HTTP الرئيسية.
 pub layer TrackApp: http.App
-    needs { sql.Db, crypto.Crypto, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    needs { http.Client, AgentCfg, sql.Db, crypto.Crypto, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add_endpoint(http.get_route("/"), 0u32)?
@@ -408,6 +458,14 @@ pub layer TrackApp: http.App
         b.add_endpoint(http.get_route("/analytics"), 43u32)?
         b.add_endpoint(http.get_route("/data/export"), 52u32)?
         b.add_endpoint(http.post_route("/data/import"), 53u32)?
+        b.add_endpoint(http.get_route("/agent"), 54u32)?
+        b.add_endpoint(http.post_route("/agent"), 55u32)?
+        b.add_endpoint(http.get_route("/agent/{uuid}"), 56u32)?
+        b.add_endpoint(http.post_route("/agent/{uuid}/chat"), 57u32)?
+        b.add_endpoint(http.post_route("/agent/{uuid}/close"), 58u32)?
+        b.add_endpoint(http.post_route("/agent/{uuid}/delete"), 59u32)?
+        b.add_endpoint(http.post_route("/agent/actions/{token}/approve"), 60u32)?
+        b.add_endpoint(http.post_route("/agent/actions/{token}/reject"), 61u32)?
         b.add_endpoint(http.get_route("/assets/app.css"), 62u32)?
         b.add_endpoint(http.get_route("/assets/app.js"), 63u32)?
     }
@@ -487,6 +545,18 @@ pub layer TrackApp: http.App
             }
             std.os.Errno { .. } => {
                 std.sys.Stdio.eprintln("os error")
+                http.Response.text(500, "خطأ داخلي في الخادم").with_content_type("text/plain; charset=utf-8")
+            }
+            http.ClientError.Request { .. } | http.ClientError.Response { .. } => {
+                std.sys.Stdio.eprintln("E:gemini.client $m $req_path")
+                http.Response.text(500, "خطأ داخلي في الخادم").with_content_type("text/plain; charset=utf-8")
+            }
+            http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => {
+                std.sys.Stdio.eprintln("E:gemini.header $m $req_path")
+                http.Response.text(500, "خطأ داخلي في الخادم").with_content_type("text/plain; charset=utf-8")
+            }
+            std.json.Bad { .. } => {
+                std.sys.Stdio.eprintln("E:gemini.json $m $req_path")
                 http.Response.text(500, "خطأ داخلي في الخادم").with_content_type("text/plain; charset=utf-8")
             }
             crypto.Error.AuthFailed | crypto.Error.InputTooLong | crypto.Error.InvalidKeyLength | crypto.Error.InvalidNonceLength | crypto.Error.InvalidSignatureLength | crypto.Error.InvalidOutputLength | crypto.Error.InvalidParams | crypto.Error.Unsupported | crypto.Error.Backend => {

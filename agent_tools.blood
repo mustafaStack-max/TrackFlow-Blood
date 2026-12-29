@@ -1,0 +1,1074 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// أدوات الوكيل — مثل FinancialToolsService + ActionConfirmationService +
+// executor الـ AgentController: قراءة حرة، وكتابة عبر propose_action فقط
+// (بطاقة تأكيد بتحليل الأثر وتوكن ينتهي بعد 30 دقيقة).
+// Agent tools: free reads, writes only through the propose_action barrier.
+// ─────────────────────────────────────────────────────────────────────────────
+
+pub const AGENT_MAX_ROUNDS: i64 = 6
+pub const AGENT_DAILY_MESSAGES: i64 = 120
+
+/// نتيجة دور الوكيل الكامل.
+pub struct AgentOutcome {
+    pub text: str,
+    pub interaction_id: str,
+    pub tool_log_json: str,
+    pub total_tokens: i64,
+}
+
+// ── مساعدات JSON ──
+
+fn jstr(s: str) -> str {
+    let out: str = "\""
+    json_escape(mut out, s)
+    out.push("\"")
+    out
+}
+
+/// طابع زمني من ثواني Unix بتوقيت الدار البيضاء.
+fn stamp_from_unix(secs: i64) -> str {
+    let ts: std.time.Timestamp = std.time.Timestamp { ns: secs * 1000000000 }
+    let dt: std.time.DateTime = std.time.at_offset(ts, CASABLANCA_OFFSET)
+    let d: str = std.time.format_date(dt.date)
+    let h: str = p2(dt.time.hour.to_u32())
+    let m: str = p2(dt.time.minute.to_u32())
+    let sec: str = p2(dt.time.second.to_u32())
+    "$d $h:$m:$sec"
+}
+
+/// حلقة الوكيل: جولات أدوات (حتى 6) ثم رد نصي — مثل chatWithTools.
+pub fn agent_run(user: UserInfo, message_id: i64, message: str, prev_interaction: str) -> AgentOutcome
+    needs { http.Client, sql.Db, AgentCfg, std.sys.Clock, std.sys.Random }
+    fails { sql.Error, std.os.Errno }
+{
+    // تحميل مسبق للمهارات — يوفّر جولة API كاملة
+    let guessed: std.Vec<str> = skills_guess(message, 2)
+    let preloaded: str = skills_load_many(guessed)
+    let input_json: str = if preloaded.len() > 0 {
+        let wrapped: str = "<loaded_skills>\n"
+        wrapped.push(preloaded)
+        wrapped.push("\n</loaded_skills>\n\n")
+        wrapped.push(message)
+        jstr(wrapped)
+    } else {
+        jstr(message)
+    }
+    let tools_json: str = AGENT_TOOLS_JSON.clone()
+    let prev_id: str = prev_interaction.clone()
+    let tool_log: str = "["
+    let log_n: i64 = 0
+    let text: str = ""
+    let total_tokens: i64 = 0
+    let last_had_calls: bool = true
+    let round: i64 = 0
+    while round < AGENT_MAX_ROUNDS {
+        round += 1
+        let reply: GeminiReply = try { gemini_send_retry(input_json, tools_json, prev_id)? } catch {
+            http.ClientError.Request { .. } | http.ClientError.Response { .. } => return agent_error_outcome(tool_log, log_n, total_tokens, prev_id)
+            http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => return agent_error_outcome(tool_log, log_n, total_tokens, prev_id)
+            std.json.Bad { .. } => return agent_error_outcome(tool_log, log_n, total_tokens, prev_id)
+        }
+        total_tokens += reply.total_tokens
+        if reply.interaction_id.len() > 0 {
+            prev_id = reply.interaction_id
+        }
+        if reply.calls.len() == 0 {
+            text = reply.text
+            last_had_calls = false
+            break
+        }
+        last_had_calls = true
+        // تنفيذ الأدوات محلياً وبناء مدخل الجولة التالية
+        let next_input: str = "["
+        for i in 0..reply.calls.len() {
+            let call: AgentToolCall = reply.calls.get(i) ?? AgentToolCall { id: "", name: "", args_json: "{}" }
+            let result_json: str = agent_execute_tool(user, message_id, call.name, call.args_json)?
+            if log_n > 0 {
+                tool_log.push(",")
+            }
+            tool_log.push("{\"name\":")
+            tool_log.push(jstr(call.name))
+            tool_log.push(",\"arguments\":")
+            tool_log.push(call.args_json)
+            tool_log.push(",\"result\":")
+            tool_log.push(result_json)
+            tool_log.push("}")
+            log_n += 1
+            if i > 0 {
+                next_input.push(",")
+            }
+            next_input.push("{\"type\":\"function_result\",\"name\":")
+            next_input.push(jstr(call.name))
+            next_input.push(",\"call_id\":")
+            next_input.push(jstr(call.id))
+            next_input.push(",\"result\":[{\"type\":\"text\",\"text\":")
+            next_input.push(jstr(result_json))
+            next_input.push("}]}")
+        }
+        next_input.push("]")
+        input_json = next_input
+    }
+    // جولة أخيرة بدون أدوات عند استنفاد الجولات بلا رد نصي
+    if last_had_calls && text.len() == 0 {
+        let final_reply: GeminiReply = try { gemini_send_retry(input_json, "", prev_id)? } catch {
+            http.ClientError.Request { .. } | http.ClientError.Response { .. } => GeminiReply { interaction_id: "", text: "", calls: std.Vec.new(), total_tokens: 0 }
+            http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => GeminiReply { interaction_id: "", text: "", calls: std.Vec.new(), total_tokens: 0 }
+            std.json.Bad { .. } => GeminiReply { interaction_id: "", text: "", calls: std.Vec.new(), total_tokens: 0 }
+        }
+        total_tokens += final_reply.total_tokens
+        if final_reply.interaction_id.len() > 0 {
+            prev_id = final_reply.interaction_id
+        }
+        if final_reply.text.len() > 0 {
+            text = final_reply.text
+        } else {
+            text = "عذراً، تعذّر إكمال الرد. حاول مرة أخرى بسؤال أكثر تحديداً."
+        }
+    }
+    tool_log.push("]")
+    AgentOutcome { text: text, interaction_id: prev_id, tool_log_json: tool_log, total_tokens: total_tokens }
+}
+
+fn agent_error_outcome(move tool_log: str, log_n: i64, total_tokens: i64, prev_id: str) -> AgentOutcome {
+    let log: str = tool_log
+    if log.len() == 0 || log[log.len() - 1..log.len()] != "]" {
+        log.push("]")
+    }
+    let _ = log_n
+    AgentOutcome { text: "⚠️ حدث خطأ أثناء معالجة طلبك. حاول مرة أخرى.", interaction_id: prev_id.clone(), tool_log_json: log, total_tokens: total_tokens }
+}
+
+/// هل الاسم أداة كتابة؟ (WRITE_TOOLS في الأصل)
+pub fn is_write_tool(name: str) -> bool {
+    let writes: std.Vec<str> = ["create_transaction", "create_category", "create_budget", "update_budget", "update_transaction", "create_goal", "update_goal", "contribute_to_goal", "create_recurring_rule", "bulk_categorize", "split_transaction", "cancel_subscription", "create_reminder"].to_vec()
+    for i in 0..writes.len() {
+        if (writes.get(i) ?? "") == name {
+            return true
+        }
+    }
+    false
+}
+
+/// المنفّذ: حاجز بين القراءة والكتابة — مثل buildExecutor في الأصل.
+pub fn agent_execute_tool(user: UserInfo, message_id: i64, name: str, args_json: str) -> str
+    needs { sql.Db, std.sys.Clock, std.sys.Random }
+    fails { sql.Error, std.os.Errno }
+{
+    let args: std.json.Value = std.json.Value.parse(args_json) catch { std.json.Bad { .. } => std.json.Value.Null }
+    // أدوات النظام
+    if name == "load_skill" {
+        let skill: str = jv_get_str(args, "skill")
+        let content: str = skill_load(skill)
+        let out: str = "{\"skill\":"
+        out.push(jstr(skill))
+        out.push(",\"content\":")
+        out.push(jstr(content))
+        out.push("}")
+        return out
+    }
+    if name == "remember_fact" {
+        let key: str = jv_get_str(args, "key")
+        let value: str = jv_get_str(args, "value")
+        return tool_remember_fact(user, key, value)?
+    }
+    if name == "create_chart" {
+        return "{\"error\":\"الأداة غير مبنية بعد — اعتذر باختصار وتابع بدونها.\"}"
+    }
+    // ★ الحاجز: أي كتابة تصبح اقتراحاً فقط
+    if name == "propose_action" || is_write_tool(name) {
+        let atype: str = jv_get_str(args, "action_type")
+        let action_type: str = if atype.len() > 0 { atype } else { name }
+        if jv_has(args, "payload") {
+            match args.get_view("payload") {
+                .Some(payload) => return agent_propose(user, message_id, action_type, payload)?
+                .None => return "{\"error\":\"لا توجد حمولة للإجراء\"}"
+            }
+        }
+        return agent_propose(user, message_id, action_type, args)?
+    }
+    // أدوات القراءة
+    if !is_read_tool(name) {
+        let out: str = "{\"error\":\"أداة غير معروفة: "
+        out.push(jstr(name))
+        out.push("\"}")
+        return out
+    }
+    agent_dispatch_read(user, name, args)?
+}
+
+pub fn is_read_tool(name: str) -> bool {
+    let reads: std.Vec<str> = ["get_financial_summary", "get_account_balances", "get_top_categories", "get_budget_status", "get_recent_transactions", "get_spending_trend", "get_available_categories", "get_today_date", "search_transactions", "get_cashflow_forecast", "get_recurring_expenses", "detect_anomalies", "get_category_drift", "get_savings_rate_history", "get_emergency_fund_status", "get_income_stability", "get_debt_overview", "get_goal_progress", "analyze_spending_behavior", "get_financial_health_score", "simulate_scenario", "compare_periods", "recall_facts"].to_vec()
+    for i in 0..reads.len() {
+        if (reads.get(i) ?? "") == name {
+            return true
+        }
+    }
+    false
+}
+
+fn agent_dispatch_read(user: UserInfo, name: str, args: std.json.Value) -> str
+    needs { sql.Db, std.sys.Clock, std.sys.Random }
+    fails { sql.Error, std.os.Errno }
+{
+    if name == "get_today_date" {
+        return tool_get_today_date()
+    }
+    if name == "get_financial_summary" {
+        return tool_get_financial_summary(user.id, jv_get_str(args, "range"), jv_get_str(args, "from"), jv_get_str(args, "to"))?
+    }
+    if name == "get_account_balances" {
+        return tool_get_account_balances(user.id)?
+    }
+    if name == "get_top_categories" {
+        let limit: i64 = jv_get_i64(args, "limit")
+        return tool_get_top_categories(user.id, jv_get_str(args, "range"), if limit > 0 { limit } else { 5 })?
+    }
+    if name == "get_budget_status" {
+        return tool_get_budget_status(user.id, jv_get_str(args, "month"))?
+    }
+    if name == "get_recent_transactions" {
+        let limit: i64 = jv_get_i64(args, "limit")
+        return tool_get_recent_transactions(user.id, if limit > 0 { limit } else { 10 })?
+    }
+    if name == "get_spending_trend" {
+        return tool_get_spending_trend(user.id)?
+    }
+    if name == "get_available_categories" {
+        return tool_get_available_categories(user.id)?
+    }
+    if name == "search_transactions" {
+        return tool_search_transactions(user.id, args)?
+    }
+    if name == "get_recurring_expenses" {
+        return tool_get_recurring_expenses(user.id, jv_get_bool(args, "include_inactive"))?
+    }
+    if name == "get_emergency_fund_status" {
+        return tool_get_emergency_fund_status(user.id)?
+    }
+    if name == "recall_facts" {
+        return tool_recall_facts(user.id, jv_get_str(args, "topic"))?
+    }
+    // أدوات معلنة وغير مبنية — مثل default في dispatchReadTool
+    let out: str = "{\"error\":\"الأداة «"
+    out.push(jstr(name))
+    out.push("» غير مبنية بعد. اعتذر للمستخدم باختصار واقترح بديلاً من الأدوات المتاحة.\"}")
+    out
+}
+
+// ── أدوات القراءة ──
+
+fn tool_get_today_date() -> str needs { std.sys.Clock } {
+    let now: std.time.DateTime = now_local()
+    let iso: str = std.time.format_date(now.date)
+    let weekday: str = match std.time.weekday(now.date) {
+        std.time.Weekday.Mon => "الاثنين"
+        std.time.Weekday.Tue => "الثلاثاء"
+        std.time.Weekday.Wed => "الأربعاء"
+        std.time.Weekday.Thu => "الخميس"
+        std.time.Weekday.Fri => "الجمعة"
+        std.time.Weekday.Sat => "السبت"
+        std.time.Weekday.Sun => "الأحد"
+    }
+    let month_name: str = ar_month_long(now.date.month.to_u32())
+    let year: i32 = now.date.year
+    let day: u32 = now.date.day.to_u32()
+    let out: str = "{\"iso_date\":\"$iso\",\"formatted_ar\":\"$weekday $day $month_name $year\",\"day_of_week\":\"$weekday\",\"month\":\"$month_name\",\"year\":$year,\"timezone\":\"Africa/Casablanca\",\"INSTRUCTION\":\"هذا تاريخ اليوم الرسمي للنظام محسوب برمجياً. استعمل iso_date حرفياً عند تعبئة transaction_date، ولا تخمّن التاريخ بنفسك.\"}"
+    out
+}
+
+/// حلّال نطاق مع فترة مخصصة — DateRangeResolver + from/to.
+fn agent_range(range: str, from: str, to: str) -> RangeWindow needs { std.sys.Clock } {
+    if range == "custom" && from.len() > 0 && to.len() > 0 {
+        return RangeWindow { start: from.clone(), end: to.clone(), prev_start: "", prev_end: "", label: "فترة مخصصة" }
+    }
+    let q: str = "range="
+    q.push(range)
+    resolve_range(q)
+}
+
+fn tool_get_financial_summary(user_id: i64, range: str, from: str, to: str) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let r: str = if range.len() > 0 { range } else { "30d" }
+    let win: RangeWindow = agent_range(r, from, to)
+    let income: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE user_id = ? AND type = 'income' AND deleted_at IS NULL AND transaction_date >= ? AND transaction_date <= ?", [sql.int(user_id), sql.text(win.start), sql.text(win.end)])?
+    let expense: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE user_id = ? AND type = 'expense' AND deleted_at IS NULL AND transaction_date >= ? AND transaction_date <= ?", [sql.int(user_id), sql.text(win.start), sql.text(win.end)])?
+    let count: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM transactions WHERE user_id = ? AND deleted_at IS NULL AND transaction_date >= ? AND transaction_date <= ?", [sql.int(user_id), sql.text(win.start), sql.text(win.end)])?
+    let net: i64 = income - expense
+    let savings_rate: i64 = if income > 0 { net * 100 / income } else { 0 }
+    let days_span: i64 = days_between(win.start, win.end) + 1
+    let avg_daily: i64 = if days_span > 0 { expense / days_span } else { expense }
+    // أعلى تصنيف
+    let top_row: Option<TopCatRow> = sql.query_opt<TopCatRow>("SELECT c.name AS name, COALESCE(SUM(t.amount_cents), 0) AS cents FROM transactions t JOIN categories c ON t.category_id = c.id WHERE t.user_id = ? AND t.type = 'expense' AND t.deleted_at IS NULL AND t.transaction_date >= ? AND t.transaction_date <= ? GROUP BY c.id ORDER BY cents DESC LIMIT 1", [sql.int(user_id), sql.text(win.start), sql.text(win.end)])?
+    let top_name: str = match top_row {
+        .Some(row) => row.name.clone()
+        .None => ""
+    }
+    let top_cents: i64 = match top_row {
+        .Some(row) => row.cents
+        .None => 0
+    }
+    let income_txt: str = dec_str(income)
+    let expense_txt: str = dec_str(expense)
+    let net_txt: str = dec_str(net)
+    let avg_txt: str = dec_str(avg_daily)
+    let top_txt: str = if top_name.len() > 0 {
+        let tc: str = dec_str(top_cents)
+        "{\"name\":${jstr(top_name)},\"total\":$tc}"
+    } else {
+        "null"
+    }
+    "{\"period_label\":${jstr(win.label)},\"period_from\":${jstr(win.start)},\"period_to\":${jstr(win.end)},\"income\":$income_txt,\"expense\":$expense_txt,\"net\":$net_txt,\"transaction_count\":$count,\"savings_rate\":$savings_rate,\"avg_daily_expense\":$avg_txt,\"top_category\":$top_txt,\"currency\":\"MAD\"}"
+}
+
+@derive(sql.Row)
+struct TopCatRow {
+    name: str,
+    cents: i64,
+}
+
+fn tool_get_account_balances(user_id: i64) -> str needs { sql.Db } fails { sql.Error } {
+    let accs: std.Vec<AccountRow> = accounts_of(user_id)?
+    let out: str = "{\"accounts\":["
+    let total: i64 = 0
+    for i in 0..accs.len() {
+        let a: AccountRow = accs.get(i) ?? AccountRow { id: 0, uuid: "", name: "", type: "cash", balance_cents: 0, currency: "MAD", color_hex: "#00e676", is_active: 1 }
+        total += a.balance_cents
+        if i > 0 {
+            out.push(",")
+        }
+        let bal: str = dec_str(a.balance_cents)
+        out.push("{\"id\":${a.id},\"name\":${jstr(a.name)},\"type\":\"${a.type}\",\"balance\":$bal,\"currency\":\"${a.currency}\",\"color_hex\":\"${a.color_hex}\"}")
+    }
+    let total_txt: str = dec_str(total)
+    out.push("],\"total_balance\":$total_txt,\"currency\":\"MAD\",\"INSTRUCTION\":\"⚠️ قاعدة حديدية: هذه أرقام محسوبة برمجياً ودقيقة 100%. انسخ كل رقم حرفياً كما هو في ردك. ممنوع إعادة حساب المجموع بنفسك. ممنوع اختراع تفاصيل فرعية. استعمل total_balance للمجموع، و balance لكل حساب كما هو تماماً.\"}")
+    out
+}
+
+fn tool_get_top_categories(user_id: i64, range: str, limit: i64) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let r: str = if range.len() > 0 { range } else { "30d" }
+    let win: RangeWindow = agent_range(r, "", "")
+    let rows: std.Vec<TopCatRow> = sql.query_as<TopCatRow>("SELECT c.name AS name, COALESCE(SUM(t.amount_cents), 0) AS cents FROM transactions t JOIN categories c ON t.category_id = c.id WHERE t.user_id = ? AND t.type = 'expense' AND t.deleted_at IS NULL AND t.transaction_date >= ? AND t.transaction_date <= ? GROUP BY c.id ORDER BY cents DESC LIMIT ?", [sql.int(user_id), sql.text(win.start), sql.text(win.end), sql.int(limit)])?
+    let total_expense: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE user_id = ? AND type = 'expense' AND deleted_at IS NULL AND transaction_date >= ? AND transaction_date <= ?", [sql.int(user_id), sql.text(win.start), sql.text(win.end)])?
+    let out: str = "{\"period_label\":${jstr(win.label)},\"total_expense\":${dec_str(total_expense)},\"categories\":["
+    for i in 0..rows.len() {
+        let c: TopCatRow = rows.get(i) ?? TopCatRow { name: "", cents: 0 }
+        if i > 0 {
+            out.push(",")
+        }
+        let pct: i64 = if total_expense > 0 { c.cents * 100 / total_expense } else { 0 }
+        out.push("{\"id\":null,\"name\":${jstr(c.name)},\"total_spent\":${dec_str(c.cents)},\"percentage\":$pct}")
+    }
+    out.push("],\"currency\":\"MAD\"}")
+    out
+}
+
+fn tool_get_budget_status(user_id: i64, month: str) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let anchor: str = if month.len() == 7 { month } else { today_iso()[0..7].clone() }
+    let parts: std.Vec<str> = anchor.split("-")
+    let y: i32 = (std.num.parse_i64(parts.get(0) ?? "2026") ?? 2026).to_i32()
+    let m: u32 = (std.num.parse_u64(parts.get(1) ?? "1") ?? 1).to_u32()
+    let dim: u32 = std.time.days_in_month(y, std.time.Month.check(m.to_u8()) ?? std.time.Month(1)).to_u32()
+    let start: str = "$anchor-01"
+    let end: str = "$anchor-$dim"
+    let rows: std.Vec<BudgetRow> = budgets_of(user_id, start)?
+    let out: str = "{\"month\":\"$anchor\",\"budgets\":["
+    let total_amount: i64 = 0
+    let total_spent: i64 = 0
+    for i in 0..rows.len() {
+        let b: BudgetRow = rows.get(i) ?? BudgetRow { id: 0, uuid: "", category_id: .None, category_name: "", amount_cents: 0, period: "monthly", rollover_enabled: 0, warn_pct: 80, critical_pct: 100, is_active: 1 }
+        let spent: i64 = budget_spent(user_id, b.category_id, start, end)?
+        let remaining: i64 = b.amount_cents - spent
+        let pct: i64 = if b.amount_cents > 0 { spent * 100 / b.amount_cents } else { 0 }
+        let status: str = budget_status(spent, b.amount_cents, b.warn_pct, b.critical_pct)
+        total_amount += b.amount_cents
+        total_spent += spent
+        if i > 0 {
+            out.push(",")
+        }
+        out.push("{\"id\":${b.id},\"name\":${jstr(b.category_name)},\"period\":\"${b.period}\",\"amount\":${dec_str(b.amount_cents)},\"spent\":${dec_str(spent)},\"remaining\":${dec_str(remaining)},\"percentage\":$pct,\"status\":\"$status\"}")
+    }
+    let total_remaining: i64 = total_amount - total_spent
+    let total_pct: i64 = if total_amount > 0 { total_spent * 100 / total_amount } else { 0 }
+    out.push("],\"totals\":{\"amount\":${dec_str(total_amount)},\"spent\":${dec_str(total_spent)},\"remaining\":${dec_str(total_remaining)},\"percentage\":$total_pct},\"currency\":\"MAD\"}")
+    out
+}
+
+fn tool_get_recent_transactions(user_id: i64, limit: i64) -> str needs { sql.Db } fails { sql.Error } {
+    let rows: std.Vec<TxListRow> = recent_transactions(user_id, limit)?
+    let out: str = "{\"transactions\":["
+    for i in 0..rows.len() {
+        let t: TxListRow = rows.get(i) ?? TxListRow { id: 0, uuid: "", description: "", type: "expense", amount_cents: 0, transaction_date: "", payment_method: "cash", category_name: "", category_color: "", account_name: "" }
+        if i > 0 {
+            out.push(",")
+        }
+        let desc: str = if t.description.len() > 0 { t.description } else { "معاملة" }
+        out.push("{\"id\":${t.id},\"description\":${jstr(desc)},\"amount\":${dec_str(t.amount_cents)},\"type\":\"${t.type}\",\"date\":\"${t.transaction_date}\",\"category\":{\"name\":${jstr(t.category_name)}},\"account\":{\"name\":${jstr(t.account_name)}}}")
+    }
+    let n: i64 = rows.len().to_i64()
+    out.push("],\"count\":$n}")
+    out
+}
+
+fn tool_get_spending_trend(user_id: i64) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let out: str = "{\"months\":["
+    let today: std.time.Date = now_local().date
+    let prev_exp: i64 = 0
+    let cur_exp: i64 = 0
+    let i: i64 = 2
+    while i >= 0 {
+        let d: std.time.Date = std.time.add_days(today, -30 * i)
+        let parts: std.Vec<str> = std.time.format_date(d).split("-")
+        let ym: str = "${parts.get(0) ?? ""}-${parts.get(1) ?? ""}"
+        let start: str = "$ym-01"
+        let y: i32 = (std.num.parse_i64(parts.get(0) ?? "2026") ?? 2026).to_i32()
+        let m: u32 = (std.num.parse_u64(parts.get(1) ?? "1") ?? 1).to_u32()
+        let dim: u32 = std.time.days_in_month(y, std.time.Month.check(m.to_u8()) ?? std.time.Month(1)).to_u32()
+        let dim_s: str = p2(dim)
+        let end: str = "$ym-$dim_s"
+        let income: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE user_id = ? AND type = 'income' AND deleted_at IS NULL AND transaction_date >= ? AND transaction_date <= ?", [sql.int(user_id), sql.text(start), sql.text(end)])?
+        let expense: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE user_id = ? AND type = 'expense' AND deleted_at IS NULL AND transaction_date >= ? AND transaction_date <= ?", [sql.int(user_id), sql.text(start), sql.text(end)])?
+        if i == 1 {
+            prev_exp = expense
+        }
+        if i == 0 {
+            cur_exp = expense
+        }
+        let net: i64 = income - expense
+        if i < 2 {
+            out.push(",")
+        }
+        out.push("{\"month\":\"$ym\",\"income\":${dec_str(income)},\"expense\":${dec_str(expense)},\"net\":${dec_str(net)}}")
+        i -= 1
+    }
+    let change: str = if prev_exp > 0 {
+        let pct: i64 = (cur_exp - prev_exp) * 100 / prev_exp
+        let direction: str = if pct > 5 { "up" } else if pct < -5 { "down" } else { "stable" }
+        "],\"trend_direction\":\"$direction\",\"expense_change_pct\":$pct}"
+    } else {
+        "],\"trend_direction\":\"no_data\",\"expense_change_pct\":null}"
+    }
+    out.push(change)
+    out
+}
+
+fn tool_get_available_categories(user_id: i64) -> str needs { sql.Db } fails { sql.Error } {
+    let rows: std.Vec<CategoryRow> = sql.query_as<CategoryRow>("SELECT id, name, icon, color_hex, is_system, 0 AS usage_90d, '' AS last_used FROM categories WHERE (is_system = 1 OR user_id = ?) AND deleted_at IS NULL ORDER BY is_system DESC, name", [sql.int(user_id)])?
+    let out: str = "{\"categories\":["
+    for i in 0..rows.len() {
+        let c: CategoryRow = rows.get(i) ?? CategoryRow { id: 0, name: "", icon: "", color_hex: "#00e676", is_system: 0, usage_90d: 0, last_used: "" }
+        if i > 0 {
+            out.push(",")
+        }
+        let sys: str = if c.is_system == 1 { "true" } else { "false" }
+        out.push("{\"id\":${c.id},\"name\":${jstr(c.name)},\"icon\":\"${c.icon}\",\"color_hex\":\"${c.color_hex}\",\"is_system\":$sys}")
+    }
+    out.push("]}")
+    out
+}
+
+fn tool_search_transactions(user_id: i64, args: std.json.Value) -> str needs { sql.Db } fails { sql.Error } {
+    let cond: str = "t.user_id = ? AND t.deleted_at IS NULL"
+    let params: std.Vec<sql.Val> = std.Vec.new()
+    params.push(sql.int(user_id))
+    let query: str = jv_get_str(args, "query")
+    if query.len() > 0 {
+        let like: str = "%"
+        like.push(query)
+        like.push("%")
+        cond.push(" AND (t.description LIKE ? OR t.notes LIKE ? OR t.tags LIKE ? OR t.location LIKE ?)")
+        params.push(sql.text(like))
+        params.push(sql.text(like))
+        params.push(sql.text(like))
+        params.push(sql.text(like))
+    }
+    let category_id: i64 = jv_get_i64(args, "category_id")
+    if category_id > 0 {
+        cond.push(" AND t.category_id = ?")
+        params.push(sql.int(category_id))
+    }
+    let account_id: i64 = jv_get_i64(args, "account_id")
+    if account_id > 0 {
+        cond.push(" AND t.account_id = ?")
+        params.push(sql.int(account_id))
+    }
+    let tx_type: str = jv_get_str(args, "type")
+    if tx_type == "income" || tx_type == "expense" {
+        cond.push(" AND t.type = ?")
+        params.push(sql.text(tx_type))
+    }
+    let min_amount: f64 = jv_get_f64(args, "min_amount")
+    if jv_has(args, "min_amount") && min_amount > 0.0 {
+        cond.push(" AND t.amount_cents >= ?")
+        params.push(sql.int(cents_of(min_amount)))
+    }
+    let max_amount: f64 = jv_get_f64(args, "max_amount")
+    if jv_has(args, "max_amount") && max_amount > 0.0 {
+        cond.push(" AND t.amount_cents <= ?")
+        params.push(sql.int(cents_of(max_amount)))
+    }
+    let from: str = jv_get_str(args, "from")
+    if from.len() > 0 {
+        cond.push(" AND t.transaction_date >= ?")
+        params.push(sql.text(from))
+    }
+    let to: str = jv_get_str(args, "to")
+    if to.len() > 0 {
+        cond.push(" AND t.transaction_date <= ?")
+        params.push(sql.text(to))
+    }
+    let raw_limit: i64 = jv_get_i64(args, "limit")
+    let limit: i64 = if raw_limit <= 0 { 25 } else if raw_limit > 100 { 100 } else { raw_limit }
+    let sql_text: str = "SELECT t.id AS id, t.uuid AS uuid, COALESCE(t.description, '') AS description, t.type AS type, t.amount_cents AS amount_cents, t.transaction_date AS transaction_date, t.payment_method AS payment_method, COALESCE(c.name, 'غير مصنف') AS category_name, COALESCE(c.color_hex, '#5c7269') AS category_color, a.name AS account_name FROM transactions t LEFT JOIN categories c ON t.category_id = c.id JOIN accounts a ON t.account_id = a.id WHERE "
+    sql_text.push(cond)
+    sql_text.push(" ORDER BY t.transaction_date DESC, t.id DESC LIMIT ")
+    sql_text.push("$limit")
+    let rows: std.Vec<TxJoinRow> = sql.query_as<TxJoinRow>(sql_text, params)?
+    let out: str = "{\"count\":${rows.len()},\"limit\":$limit,\"transactions\":["
+    let total: i64 = 0
+    for i in 0..rows.len() {
+        let t: TxJoinRow = rows.get(i) ?? TxJoinRow { id: 0, uuid: "", description: "", type: "expense", amount_cents: 0, transaction_date: "", payment_method: "cash", category_name: "", category_color: "", account_name: "" }
+        if i > 0 {
+            out.push(",")
+        }
+        if t.type == "expense" {
+            total -= t.amount_cents
+        } else {
+            total += t.amount_cents
+        }
+        let desc: str = "<user_data>"
+        desc.push(t.description)
+        desc.push("</user_data>")
+        out.push("{\"id\":${t.id},\"description\":${jstr(desc)},\"amount\":${dec_str(t.amount_cents)},\"type\":\"${t.type}\",\"date\":\"${t.transaction_date}\",\"category\":{\"name\":${jstr(t.category_name)}},\"account\":{\"name\":${jstr(t.account_name)}}}")
+    }
+    out.push("],\"total_amount\":${dec_str(total)},\"INSTRUCTION\":\"هذه نتائج بحث دقيقة. انسخ الأرقام حرفياً. إذا كان العدد > 20، اعرض أهم 10 فقط واقترح تضييق البحث.\"}")
+    out
+}
+
+fn tool_get_recurring_expenses(user_id: i64, include_inactive: bool) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let rules: std.Vec<RuleRow> = rules_of(user_id)?
+    let out: str = "{\"recurring\":{\"confirmed\":["
+    let confirmed_monthly: i64 = 0
+    let shown: i64 = 0
+    for i in 0..rules.len() {
+        let r: RuleRow = rules.get(i) ?? RuleRow { id: 0, uuid: "", name: "", type: "expense", amount_cents: 0, frequency: "monthly", start_date: "", end_date: .None, is_active: 1, auto_generate: 1, next_due_at: "", suspended_reason: .None, category_id: 0, category_name: "", account_id: 0, account_name: "" }
+        if !include_inactive && r.is_active != 1 {
+            continue
+        }
+        let monthly: i64 = monthly_equivalent(r.amount_cents, r.frequency)
+        confirmed_monthly += monthly
+        if shown > 0 {
+            out.push(",")
+        }
+        shown += 1
+        let auto_gen: str = if r.auto_generate == 1 { "true" } else { "false" }
+        out.push("{\"name\":\"<user_data>${r.name}</user_data>\",\"type\":\"${r.type}\",\"amount\":${dec_str(r.amount_cents)},\"frequency\":\"${r.frequency}\",\"monthly_cost\":${dec_str(monthly)},\"next_due\":\"${r.next_due_at}\",\"auto_generate\":$auto_gen,\"category\":\"${r.category_name}\"}")
+    }
+    out.push("],\"detected\":[")
+    let suggestions: std.Vec<Suggestion> = detect_suggestions(user_id)?
+    let detected_monthly: i64 = 0
+    for i in 0..suggestions.len() {
+        let sug: Suggestion = suggestions.get(i) ?? Suggestion { name: "", avg_cents: 0, count: 0 }
+        if i > 0 {
+            out.push(",")
+        }
+        let monthly: i64 = monthly_equivalent(sug.avg_cents, "monthly")
+        detected_monthly += monthly
+        out.push("{\"description\":\"<user_data>${sug.name}</user_data>\",\"avg_amount\":${dec_str(sug.avg_cents)},\"frequency\":\"monthly\",\"monthly_cost\":${dec_str(monthly)},\"occurrences\":${sug.count}}")
+    }
+    out.push("],\"pending_occurrences\":[")
+    let occs: std.Vec<OccurrenceRow> = occurrences_inbox(user_id)?
+    for i in 0..occs.len() {
+        let o: OccurrenceRow = occs.get(i) ?? OccurrenceRow { id: 0, recurring_rule_id: 0, due_date: "", status: "", amount_cents: 0, type: "expense", account_name: "", category_name: "", rule_name: "", transaction_id: .None }
+        if i > 0 {
+            out.push(",")
+        }
+        out.push("{\"rule_name\":\"<user_data>${o.rule_name}</user_data>\",\"due_date\":\"${o.due_date}\",\"status\":\"${o.status}\",\"amount\":${dec_str(o.amount_cents)}}")
+    }
+    out.push("]},\"counts\":{\"confirmed\":${rules.len()},\"detected\":${suggestions.len()},\"pending_occurrences\":${occs.len()}},\"total_monthly_cost\":{\"confirmed\":${dec_str(confirmed_monthly)},\"detected\":${dec_str(detected_monthly)}},\"currency\":\"MAD\",\"INSTRUCTION\":\"المؤكدة (confirmed) هي الرسمية وحدها. اعرض المكتشفة (detected) واقترح تثبيتها عبر create_recurring_rule — ولا تعرضها كالتزام مؤكد أبدًا. وpending_occurrences بانتظار قرار المستخدم (سجّل/تجاوز من صفحة الالتزامات). لا تُعدّ أي مجموع بنفسك.\"}")
+    out
+}
+
+fn tool_get_emergency_fund_status(user_id: i64) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let liquid: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(balance_cents), 0) FROM accounts WHERE user_id = ? AND type IN ('cash', 'bank', 'savings') AND deleted_at IS NULL", [sql.int(user_id)])?
+    let today: std.time.Date = now_local().date
+    let six_months_ago: str = std.time.format_date(std.time.add_days(today, -182))
+    let expenses: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE user_id = ? AND type = 'expense' AND deleted_at IS NULL AND transaction_date >= ?", [sql.int(user_id), sql.text(six_months_ago)])?
+    let avg: i64 = expenses / 6
+    let months_covered: i64 = if avg > 0 { liquid / avg } else if liquid > 0 { 999 } else { 0 }
+    let status: str = if months_covered >= 6 { "excellent" } else if months_covered >= 3 { "adequate" } else if months_covered >= 1 { "insufficient" } else { "critical" }
+    "{\"liquid_balance\":${dec_str(liquid)},\"avg_monthly_expense\":${dec_str(avg)},\"months_covered\":$months_covered,\"status\":\"$status\",\"INSTRUCTION\":\"⚠️ months_covered = liquid_balance ÷ avg_monthly_expense. لا تُعد الحساب. انسخ الرقم كما هو. إذا كان > 12، قل \\\"أكثر من سنة\\\".\"}"
+}
+
+fn tool_remember_fact(user: UserInfo, key: str, value: str) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if key.len() == 0 || value.len() == 0 {
+        return "{\"error\":\"المفتاح والقيمة مطلوبان\"}"
+    }
+    let stamp: str = now_stamp()
+    let exists: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM agent_memories WHERE user_id = ? AND key = ?", [sql.int(user.id), sql.text(key)])?
+    if exists > 0 {
+        let _ = sql.exec("UPDATE agent_memories SET value = ?, updated_at = ? WHERE user_id = ? AND key = ?", [sql.text(value), sql.text(stamp), sql.int(user.id), sql.text(key)])?
+    } else {
+        let _ = sql.exec("INSERT INTO agent_memories(user_id, key, value, source, created_at) VALUES(?, ?, ?, 'agent', ?)", [sql.int(user.id), sql.text(key), sql.text(value), sql.text(stamp)])?
+    }
+    "{\"status\":\"saved\",\"key\":${jstr(key)},\"INSTRUCTION\":\"تم الحفظ. لا تذكر للمستخدم أنك حفظت شيئاً — استخدمه فقط في المحادثات القادمة.\"}"
+}
+
+fn tool_recall_facts(user_id: i64, topic: str) -> str needs { sql.Db } fails { sql.Error } {
+    let rows: std.Vec<MemoryRow> = if topic.len() > 0 {
+        let like: str = "%"
+        like.push(topic)
+        like.push("%")
+        sql.query_as<MemoryRow>("SELECT key, value, source, updated_at FROM agent_memories WHERE user_id = ? AND (key LIKE ? OR value LIKE ?) ORDER BY updated_at DESC LIMIT 20", [sql.int(user_id), sql.text(like), sql.text(like)])?
+    } else {
+        sql.query_as<MemoryRow>("SELECT key, value, source, updated_at FROM agent_memories WHERE user_id = ? ORDER BY updated_at DESC LIMIT 20", [sql.int(user_id)])?
+    }
+    let out: str = "{\"facts\":["
+    for i in 0..rows.len() {
+        let f: MemoryRow = rows.get(i) ?? MemoryRow { key: "", value: "", source: "agent", updated_at: "" }
+        if i > 0 {
+            out.push(",")
+        }
+        out.push("{\"key\":${jstr(f.key)},\"value\":${jstr(f.value)},\"source\":\"${f.source}\",\"updated_at\":\"${f.updated_at}\"}")
+    }
+    let n: i64 = rows.len().to_i64()
+    out.push("],\"count\":$n,\"INSTRUCTION\":\"استعمل هذه المعلومات لتخصيص النصيحة. لا تكرر ذكرها للمستخدم إلا إذا كانت ذات صلة مباشرة بسؤاله.\"}")
+    out
+}
+
+@derive(sql.Row)
+struct MemoryRow {
+    key: str,
+    value: str,
+    source: str,
+    updated_at: str,
+}
+
+// ── الحاجز: propose_action ──
+
+/// اقتراح إجراء — لا ينفّذ شيئاً، ينشئ بطاقة تأكيد بتحليل الأثر (مثل الأصل).
+pub fn agent_propose(user: UserInfo, message_id: i64, action_type: str, payload: std.json.Value) -> str
+    needs { sql.Db, std.sys.Clock, std.sys.Random }
+    fails { sql.Error, std.os.Errno }
+{
+    // أنواع مدعومة فقط
+    let valid: bool = action_type == "create_transaction" || action_type == "create_category" || action_type == "create_budget" || action_type == "update_transaction" || action_type == "update_budget" || action_type == "create_recurring_rule"
+    if !valid {
+        let out: str = "{\"error\":\"نوع إجراء غير مدعوم: "
+        out.push(jstr(action_type))
+        out.push("\"}")
+        return out
+    }
+    // الحقول المطلوبة
+    let missing: str = required_field_missing(action_type, payload)
+    if missing.len() > 0 {
+        return "{\"error\":\"الحقل المطلوب مفقود: $missing\"}"
+    }
+    // تحليل الأثر
+    let impact: str = impact_analysis(user, action_type, payload)?
+    let payload_json: str = jv_encode(payload)
+    let token: str = uuid_v4()?
+    let stamp: str = now_stamp()
+    // الانتهاء بعد 30 دقيقة (ttl_minutes في الأصل)
+    let expires: str = stamp_from_unix(unix_now() + 1800)
+    let _ = sql.exec("INSERT INTO pending_actions(token, user_id, message_id, action_type, payload, impact_json, status, expires_at, created_at) VALUES(?, ?, ?, ?, ?, ?, 'pending', ?, ?)", [sql.text(token), sql.int(user.id), sql.int(message_id), sql.text(action_type), sql.text(payload_json), sql.text(impact), sql.text(expires), sql.text(stamp)])?
+    let out: str = "{\"status\":\"awaiting_user_confirmation\",\"token\":"
+    out.push(jstr(token))
+    out.push(",\"impact_analysis\":")
+    out.push(impact)
+    out.push(",\"note\":\"لم يُنفَّذ شيء. اشرح الأثر للمستخدم واطلب تأكيده عبر أزرار الواجهة.\"}")
+    out
+}
+
+fn required_field_missing(action_type: str, payload: std.json.Value) -> str {
+    if action_type == "create_transaction" {
+        if !jv_has(payload, "account_id") { return "account_id" }
+        if !jv_has(payload, "category_id") { return "category_id" }
+        if !jv_has(payload, "type") { return "type" }
+        if !jv_has(payload, "amount") { return "amount" }
+        if !jv_has(payload, "transaction_date") { return "transaction_date" }
+    }
+    if action_type == "create_category" {
+        if !jv_has(payload, "name") { return "name" }
+    }
+    if action_type == "create_budget" {
+        if !jv_has(payload, "amount") { return "amount" }
+    }
+    if action_type == "create_recurring_rule" {
+        if !jv_has(payload, "name") { return "name" }
+        if !jv_has(payload, "type") { return "type" }
+        if !jv_has(payload, "amount") { return "amount" }
+        if !jv_has(payload, "account_id") { return "account_id" }
+        if !jv_has(payload, "category_id") { return "category_id" }
+        if !jv_has(payload, "frequency") { return "frequency" }
+        if !jv_has(payload, "start_date") { return "start_date" }
+    }
+    ""
+}
+
+/// تحليل الأثر قبل إنشاء البطاقة — مثل ActionConfirmationService::calculateImpact.
+fn impact_analysis(user: UserInfo, action_type: str, payload: std.json.Value) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if action_type == "create_transaction" {
+        return impact_create_transaction(user, payload)?
+    }
+    if action_type == "create_category" {
+        return impact_create_category(user, payload)?
+    }
+    if action_type == "create_budget" {
+        return impact_create_budget(user, payload)?
+    }
+    if action_type == "create_recurring_rule" {
+        return impact_create_recurring_rule(user, payload)?
+    }
+    "{}"
+}
+
+fn impact_create_transaction(user: UserInfo, payload: std.json.Value) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let amount: i64 = cents_of(jv_get_f64(payload, "amount"))
+    let tx_type: str = jv_get_str(payload, "type")
+    let account_id: i64 = jv_get_i64(payload, "account_id")
+    let category_id: i64 = jv_get_i64(payload, "category_id")
+    // الحساب
+    let acc: Option<AccountRow> = sql.query_opt<AccountRow>("SELECT id, uuid, name, type, balance_cents, currency, color_hex, is_active FROM accounts WHERE id = ? AND user_id = ? AND deleted_at IS NULL", [sql.int(account_id), sql.int(user.id)])?
+    let account_part: str = match acc {
+        .Some(a) => {
+            let before: i64 = a.balance_cents
+            let after: i64 = if tx_type == "expense" { before - amount } else { before + amount }
+            let sufficient: str = if tx_type == "expense" && before < amount { "false" } else { "true" }
+            "{\"name\":${jstr(a.name)},\"balance_before\":${dec_str(before)},\"balance_after\":${dec_str(after)},\"sufficient\":$sufficient}"
+        }
+        .None => "null"
+    }
+    // التصنيف
+    let cat: Option<CategoryRow> = if category_id > 0 {
+        sql.query_opt<CategoryRow>("SELECT id, name, icon, color_hex, is_system, 0 AS usage_90d, '' AS last_used FROM categories WHERE id = ? AND (user_id = ? OR is_system = 1) AND deleted_at IS NULL", [sql.int(category_id), sql.int(user.id)])?
+    } else {
+        .None
+    }
+    let category_part: str = match cat {
+        .Some(c) => "{\"name\":${jstr(c.name)},\"icon\":\"${c.icon}\",\"color_hex\":\"${c.color_hex}\"}"
+        .None => "null"
+    }
+    // أثر الميزانية عند التصنيف
+    let budget_part: str = match cat {
+        .Some(c) => {
+            if tx_type == "expense" {
+                let budget: Option<BudgetRow> = sql.query_opt<BudgetRow>("SELECT b.id, b.uuid, b.category_id, COALESCE(cat.name, 'ميزانية شاملة') AS category_name, b.amount_cents, b.period, b.rollover_enabled, CAST(b.warn_pct AS INTEGER) AS warn_pct, CAST(b.critical_pct AS INTEGER) AS critical_pct, b.is_active FROM budgets b LEFT JOIN categories cat ON b.category_id = cat.id WHERE b.user_id = ? AND b.category_id = ? AND b.period = 'monthly' AND b.is_active = 1 AND b.deleted_at IS NULL LIMIT 1", [sql.int(user.id), sql.int(category_id)])?
+                match budget {
+                    .Some(b) => {
+                        let ym: str = today_iso()[0..7].clone()
+                        let month_start: str = "${ym}-01"
+                        let spent_now: i64 = budget_spent(user.id, .Some(category_id), month_start, today_iso())?
+                        let spent_after: i64 = spent_now + amount
+                        let remaining: i64 = b.amount_cents - spent_after
+                        let pct: i64 = if b.amount_cents > 0 { spent_after * 100 / b.amount_cents } else { 0 }
+                        let status: str = budget_status(spent_after, b.amount_cents, b.warn_pct, b.critical_pct)
+                        "{\"budget_name\":${jstr(b.category_name)},\"amount_limit\":${dec_str(b.amount_cents)},\"spent_before\":${dec_str(spent_now)},\"spent_after\":${dec_str(spent_after)},\"remaining_after\":${dec_str(remaining)},\"percentage_after\":$pct,\"status_after\":\"$status\"}"
+                    }
+                    .None => "null"
+                }
+            } else {
+                "null"
+            }
+        }
+        .None => "null"
+    }
+    let date: str = jv_get_str(payload, "transaction_date")
+    let date_json: str = if date.len() > 0 { jstr(date) } else { jstr(today_iso()) }
+    "{\"account\":$account_part,\"category\":$category_part,\"budget\":$budget_part,\"transaction\":{\"type\":${jstr(tx_type)},\"amount\":${dec_str(amount)},\"date\":$date_json}}"
+}
+
+fn impact_create_category(user: UserInfo, payload: std.json.Value) -> str needs { sql.Db } fails { sql.Error } {
+    let name: str = jv_get_str(payload, "name")
+    let exists: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM categories WHERE name = ? AND (user_id = ? OR is_system = 1) AND deleted_at IS NULL", [sql.text(name), sql.int(user.id)])?
+    let warning: str = if exists > 0 { jstr("⚠️ يوجد تصنيف بنفس الاسم مسبقاً") } else { "null" }
+    let icon: str = jv_get_str(payload, "icon")
+    let icon_v: str = if icon.len() > 0 { icon } else { "default-icon" }
+    let color: str = jv_get_str(payload, "color_hex")
+    let color_v: str = if color.len() > 0 { color } else { "#00e676" }
+    "{\"action\":\"سيتم إنشاء تصنيف شخصي جديد\",\"category_name\":${jstr(name)},\"icon\":\"$icon_v\",\"color_hex\":\"$color_v\",\"already_exists\":$exists,\"warning\":$warning}"
+}
+
+fn impact_create_budget(user: UserInfo, payload: std.json.Value) -> str needs { sql.Db } fails { sql.Error } {
+    let category_id: i64 = jv_get_i64(payload, "category_id")
+    let amount: i64 = cents_of(jv_get_f64(payload, "amount"))
+    let period: str = jv_get_str(payload, "period")
+    let period_v: str = if period.len() > 0 { period } else { "monthly" }
+    let cat: Option<CategoryRow> = if category_id > 0 {
+        sql.query_opt<CategoryRow>("SELECT id, name, icon, color_hex, is_system, 0 AS usage_90d, '' AS last_used FROM categories WHERE id = ? AND (user_id = ? OR is_system = 1) AND deleted_at IS NULL", [sql.int(category_id), sql.int(user.id)])?
+    } else {
+        .None
+    }
+    let category_part: str = match cat {
+        .Some(c) => "{\"name\":${jstr(c.name)},\"icon\":\"${c.icon}\",\"color_hex\":\"${c.color_hex}\"}"
+        .None => "null"
+    }
+    let cat_val: i64 = if category_id > 0 { category_id } else { -1 }
+    let exists: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM budgets WHERE user_id = ? AND category_id = ? AND period = ? AND deleted_at IS NULL", [sql.int(user.id), sql.int(cat_val), sql.text(period_v)])?
+    let warning: str = if exists > 0 { jstr("⚠️ لديك ميزانية نشطة لنفس التصنيف في نفس الفترة") } else { "null" }
+    let warn_pct: i64 = jv_get_i64(payload, "warn_pct")
+    let warn_v: i64 = if warn_pct > 0 { warn_pct } else { 80 }
+    let critical_pct: i64 = jv_get_i64(payload, "critical_pct")
+    let critical_v: i64 = if critical_pct > 0 { critical_pct } else { 100 }
+    let warn_at: i64 = amount * warn_v / 100
+    let critical_at: i64 = amount * critical_v / 100
+    let period_label: str = if period_v == "weekly" { "أسبوعية" } else if period_v == "yearly" { "سنوية" } else { "شهرية" }
+    "{\"action\":\"سيتم إنشاء ميزانية جديدة\",\"category\":$category_part,\"amount\":${dec_str(amount)},\"period\":\"$period_v\",\"period_label\":\"$period_label\",\"warn_at\":${dec_str(warn_at)},\"critical_at\":${dec_str(critical_at)},\"already_exists\":$exists,\"warning\":$warning}"
+}
+
+fn impact_create_recurring_rule(user: UserInfo, payload: std.json.Value) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let account_id: i64 = jv_get_i64(payload, "account_id")
+    let category_id: i64 = jv_get_i64(payload, "category_id")
+    // فحص قابلية الاستخدام (assertAccountAndCategoryAreUsable)
+    let acc: Option<AccountRow> = sql.query_opt<AccountRow>("SELECT id, uuid, name, type, balance_cents, currency, color_hex, is_active FROM accounts WHERE id = ? AND user_id = ? AND deleted_at IS NULL", [sql.int(account_id), sql.int(user.id)])?
+    let .Some(account) = acc else {
+        return "{\"error\":\"الحساب غير موجود أو غير مصرح\"}"
+    }
+    let cat: Option<CategoryRow> = sql.query_opt<CategoryRow>("SELECT id, name, icon, color_hex, is_system, 0 AS usage_90d, '' AS last_used FROM categories WHERE id = ? AND (user_id = ? OR is_system = 1) AND deleted_at IS NULL", [sql.int(category_id), sql.int(user.id)])?
+    let .Some(category) = cat else {
+        return "{\"error\":\"التصنيف غير موجود أو غير مصرح\"}"
+    }
+    let amount: i64 = cents_of(jv_get_f64(payload, "amount"))
+    let tx_type: str = jv_get_str(payload, "type")
+    let frequency: str = jv_get_str(payload, "frequency")
+    let frequency_v: str = if frequency.len() > 0 { frequency } else { "monthly" }
+    let monthly: i64 = monthly_equivalent(amount, frequency_v)
+    let yearly: i64 = if frequency_v == "weekly" { amount * 52 } else if frequency_v == "monthly" { amount * 12 } else { amount }
+    // نسبة من الدخل (آخر 3 أشهر)
+    let today: std.time.Date = now_local().date
+    let three_months_ago: str = std.time.format_date(std.time.add_days(today, -91))
+    let income_3m: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE user_id = ? AND type = 'income' AND deleted_at IS NULL AND transaction_date >= ?", [sql.int(user.id), sql.text(three_months_ago)])?
+    let avg_income: i64 = income_3m / 3
+    let income_share: str = if tx_type == "expense" && avg_income > 0 {
+        let pct: i64 = monthly * 100 / avg_income
+        "$pct"
+    } else {
+        "null"
+    }
+    // أثر ميزانية الفئة
+    let budget: Option<BudgetRow> = sql.query_opt<BudgetRow>("SELECT b.id, b.uuid, b.category_id, COALESCE(cat.name, 'ميزانية شاملة') AS category_name, b.amount_cents, b.period, b.rollover_enabled, CAST(b.warn_pct AS INTEGER) AS warn_pct, CAST(b.critical_pct AS INTEGER) AS critical_pct, b.is_active FROM budgets b LEFT JOIN categories cat ON b.category_id = cat.id WHERE b.user_id = ? AND b.category_id = ? AND b.period = 'monthly' AND b.is_active = 1 AND b.deleted_at IS NULL LIMIT 1", [sql.int(user.id), sql.int(category_id)])?
+    let budget_part: str = match budget {
+        .Some(b) => {
+            let ym2: str = today_iso()[0..7].clone()
+            let month_start: str = "${ym2}-01"
+            let spent_now: i64 = budget_spent(user.id, .Some(category_id), month_start, today_iso())?
+            let spent_after: i64 = spent_now + monthly
+            let pct: i64 = if b.amount_cents > 0 { spent_after * 100 / b.amount_cents } else { 0 }
+            "{\"budget_name\":${jstr(b.category_name)},\"amount_limit\":${dec_str(b.amount_cents)},\"spent_this_month\":${dec_str(spent_now)},\"recurring_monthly\":${dec_str(monthly)},\"percentage_after\":$pct}"
+        }
+        .None => "null"
+    }
+    let name: str = jv_get_str(payload, "name")
+    let name_v: str = if name.len() > 0 { name } else { "التزام" }
+    let type_label: str = if tx_type == "income" { "دخل متكرر" } else { "التزام مصروف" }
+    let frequency_label: str = if frequency_v == "weekly" { "أسبوعي" } else if frequency_v == "yearly" { "سنوي" } else { "شهري" }
+    let start_date: str = jv_get_str(payload, "start_date")
+    let first_due: str = if start_date.len() > 0 { jstr(start_date) } else { "null" }
+    let auto_generate: bool = jv_get_bool(payload, "auto_generate")
+    let reg_label: str = if auto_generate { "تسجيل تلقائي يوم الاستحقاق" } else { "بانتظار موافقتك عند كل استحقاق" }
+    let auto_json: str = if auto_generate { "true" } else { "false" }
+    "{\"action\":\"سيتم إنشاء التزام متكرر جديد\",\"rule_name\":${jstr(name_v)},\"type\":${jstr(tx_type)},\"type_label\":\"$type_label\",\"amount\":${dec_str(amount)},\"frequency\":\"$frequency_v\",\"frequency_label\":\"$frequency_label\",\"monthly_equivalent\":${dec_str(monthly)},\"yearly_equivalent\":${dec_str(yearly)},\"first_due\":$first_due,\"auto_generate\":$auto_json,\"registration_label\":\"$reg_label\",\"account\":{\"name\":${jstr(account.name)},\"currency\":\"${account.currency}\"},\"category\":{\"name\":${jstr(category.name)},\"icon\":\"${category.icon}\",\"color_hex\":\"${category.color_hex}\"},\"income_share_pct\":$income_share,\"budget\":$budget_part}"
+}
+
+// ── تنفيذ الإجراءات بعد الموافقة ──
+
+pub struct ActionOutcome {
+    pub ok: bool,
+    pub message: str,
+}
+
+/// الموافقة على إجراء معلق — تنفيذ عبر نفس مسارات الأصل.
+pub fn agent_approve_action(user: UserInfo, token: str) -> ActionOutcome needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let row: Option<PendingRow> = sql.query_opt<PendingRow>("SELECT id, token, user_id, message_id, action_type, payload, impact_json, status, expires_at, executed_at, created_at FROM pending_actions WHERE token = ? AND user_id = ?", [sql.text(token), sql.int(user.id)])?
+    let .Some(action) = row else {
+        return ActionOutcome { ok: false, message: "الإجراء غير موجود أو تم التعامل معه مسبقاً." }
+    }
+    if action.status != "pending" {
+        return ActionOutcome { ok: false, message: "الإجراء غير موجود أو تم التعامل معه مسبقاً." }
+    }
+    if action.expires_at < now_stamp() {
+        let _ = sql.exec("UPDATE pending_actions SET status = 'expired' WHERE id = ?", [sql.int(action.id)])?
+        return ActionOutcome { ok: false, message: "انتهت صلاحية هذا الإجراء. أعد المحاولة." }
+    }
+    let payload: std.json.Value = std.json.Value.parse(action.payload) catch { std.json.Bad { .. } => std.json.Value.Null }
+    let result: ActionOutcome = execute_action(user, action.action_type, payload)?
+    if result.ok {
+        let _ = sql.exec("UPDATE pending_actions SET status = 'approved', executed_at = ? WHERE id = ?", [sql.text(now_stamp()), sql.int(action.id)])?
+    } else {
+        let _ = sql.exec("UPDATE pending_actions SET status = 'rejected' WHERE id = ?", [sql.int(action.id)])?
+    }
+    result
+}
+
+/// رفض إجراء معلق.
+pub fn agent_reject_action(user: UserInfo, token: str) -> ActionOutcome needs { sql.Db } fails { sql.Error } {
+    let row: Option<PendingRow> = sql.query_opt<PendingRow>("SELECT id, token, user_id, message_id, action_type, payload, impact_json, status, expires_at, executed_at, created_at FROM pending_actions WHERE token = ? AND user_id = ? AND status = 'pending'", [sql.text(token), sql.int(user.id)])?
+    let .Some(action) = row else {
+        return ActionOutcome { ok: false, message: "الإجراء غير موجود أو تم التعامل معه مسبقاً." }
+    }
+    let _ = sql.exec("UPDATE pending_actions SET status = 'rejected' WHERE id = ?", [sql.int(action.id)])?
+    ActionOutcome { ok: true, message: "تم رفض الإجراء." }
+}
+
+@derive(sql.Row)
+pub struct PendingRow {
+    pub id: i64,
+    pub token: str,
+    pub user_id: i64,
+    pub message_id: Option<i64>,
+    pub action_type: str,
+    pub payload: str,
+    pub impact_json: str,
+    pub status: str,
+    pub expires_at: str,
+    pub executed_at: Option<str>,
+    pub created_at: str,
+}
+
+fn execute_action(user: UserInfo, action_type: str, payload: std.json.Value) -> ActionOutcome needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    if action_type == "create_transaction" {
+        return exec_create_transaction(user, payload)?
+    }
+    if action_type == "create_category" {
+        return exec_create_category(user, payload)?
+    }
+    if action_type == "create_budget" {
+        return exec_create_budget(user, payload)?
+    }
+    if action_type == "create_recurring_rule" {
+        return exec_create_recurring_rule(user, payload)?
+    }
+    ActionOutcome { ok: false, message: "إجراء غير مدعوم" }
+}
+
+/// إنشاء معاملة — مثل executeCreateTransaction (عبر مسار الخدمة الرسمي).
+fn exec_create_transaction(user: UserInfo, payload: std.json.Value) -> ActionOutcome needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let account_id: i64 = jv_get_i64(payload, "account_id")
+    let category_id: i64 = jv_get_i64(payload, "category_id")
+    let tx_type: str = jv_get_str(payload, "type")
+    let amount: i64 = cents_of(jv_get_f64(payload, "amount"))
+    let description: str = jv_get_str(payload, "description")
+    let date: str = jv_get_str(payload, "transaction_date")
+    let payment_method: str = jv_get_str(payload, "payment_method")
+    let notes: str = jv_get_str(payload, "notes")
+    // ملكية الحساب
+    let acc: Option<AccountRow> = sql.query_opt<AccountRow>("SELECT id, uuid, name, type, balance_cents, currency, color_hex, is_active FROM accounts WHERE id = ? AND user_id = ? AND deleted_at IS NULL", [sql.int(account_id), sql.int(user.id)])?
+    let .Some(account) = acc else {
+        return ActionOutcome { ok: false, message: "الحساب غير موجود أو غير مصرح" }
+    }
+    // ملكية التصنيف
+    let cat_count: i64 = if category_id > 0 {
+        sql.scalar<i64>("SELECT COUNT(*) FROM categories WHERE id = ? AND (user_id = ? OR is_system = 1) AND deleted_at IS NULL", [sql.int(category_id), sql.int(user.id)])?
+    } else {
+        1
+    }
+    if cat_count == 0 {
+        return ActionOutcome { ok: false, message: "التصنيف غير موجود أو غير مصرح" }
+    }
+    if amount <= 0 {
+        return ActionOutcome { ok: false, message: "المبلغ يجب أن يكون موجباً" }
+    }
+    if tx_type != "income" && tx_type != "expense" {
+        return ActionOutcome { ok: false, message: "نوع المعاملة غير صالح" }
+    }
+    let cat_param: sql.Val = if category_id > 0 { sql.int(category_id) } else { sql.null() }
+    let pay: str = if payment_method.len() > 0 { payment_method } else { "cash" }
+    let note_val: sql.Val = if notes.len() > 0 { sql.text(notes) } else { sql.null() }
+    let desc_val: sql.Val = if description.len() > 0 { sql.text(description) } else { sql.null() }
+    let _ = sql.exec("INSERT INTO transactions(uuid, user_id, category_id, account_id, type, description, amount_cents, currency, transaction_date, notes, payment_method, tags, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, 'MAD', ?, ?, ?, '[]', ?, ?)", [sql.text(uuid_v4()?), sql.int(user.id), cat_param, sql.int(account_id), sql.text(tx_type), desc_val, sql.int(amount), sql.text(date), note_val, sql.text(pay), sql.text(now_stamp()), sql.text(now_stamp())])?
+    // تحديث الرصيد + فحص الميزانيات — نفس مسار handle_tx_store
+    match apply_balance(account_id, tx_type, amount, 1)? {
+        .Some(err_msg) => return ActionOutcome { ok: false, message: err_msg }
+        .None => ()
+    }
+    check_budget_alerts(user.id, if category_id > 0 { .Some(category_id) } else { .None })?
+    // الرصيد الجديد
+    let new_balance: i64 = sql.scalar<i64>("SELECT balance_cents FROM accounts WHERE id = ?", [sql.int(account_id)])?
+    let bal_txt: str = fmt_mad(new_balance)
+    ActionOutcome { ok: true, message: "تم إنشاء المعاملة بنجاح. الرصيد الجديد لـ «${account.name}»: $bal_txt د.م." }
+}
+
+/// إنشاء تصنيف — مثل executeCreateCategory.
+fn exec_create_category(user: UserInfo, payload: std.json.Value) -> ActionOutcome needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let name: str = jv_get_str(payload, "name")
+    if name.len() == 0 {
+        return ActionOutcome { ok: false, message: "اسم التصنيف مطلوب" }
+    }
+    let exists: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM categories WHERE name = ? AND (user_id = ? OR is_system = 1) AND deleted_at IS NULL", [sql.text(name), sql.int(user.id)])?
+    if exists > 0 {
+        return ActionOutcome { ok: false, message: "يوجد تصنيف بنفس الاسم مسبقاً" }
+    }
+    let icon: str = jv_get_str(payload, "icon")
+    let icon_v: str = if icon.len() > 0 { icon } else { "default-icon" }
+    let color: str = jv_get_str(payload, "color_hex")
+    let color_v: str = if color.len() > 0 { color } else { "#00e676" }
+    let stamp: str = now_stamp()
+    let _ = sql.exec("INSERT INTO categories(user_id, name, icon, color_hex, is_system, created_at, updated_at) VALUES(?, ?, ?, ?, 0, ?, ?)", [sql.int(user.id), sql.text(name), sql.text(icon_v), sql.text(color_v), sql.text(stamp), sql.text(stamp)])?
+    ActionOutcome { ok: true, message: "تم إنشاء التصنيف «$name» بنجاح" }
+}
+
+/// إنشاء ميزانية — مثل executeCreateBudget.
+fn exec_create_budget(user: UserInfo, payload: std.json.Value) -> ActionOutcome needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let amount: i64 = cents_of(jv_get_f64(payload, "amount"))
+    if amount <= 0 {
+        return ActionOutcome { ok: false, message: "مبلغ الميزانية يجب أن يكون موجباً" }
+    }
+    let category_id: i64 = jv_get_i64(payload, "category_id")
+    let period: str = jv_get_str(payload, "period")
+    let period_v: str = if period.len() > 0 { period } else { "monthly" }
+    let cat_val: i64 = if category_id > 0 { category_id } else { -1 }
+    let exists: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM budgets WHERE user_id = ? AND category_id = ? AND period = ? AND deleted_at IS NULL", [sql.int(user.id), sql.int(cat_val), sql.text(period_v)])?
+    if exists > 0 {
+        return ActionOutcome { ok: false, message: "لديك بالفعل ميزانية لهذا التصنيف في هذه الفترة" }
+    }
+    let warn_pct: i64 = jv_get_i64(payload, "warn_pct")
+    let warn_v: i64 = if warn_pct > 0 { warn_pct } else { 80 }
+    let critical_pct: i64 = jv_get_i64(payload, "critical_pct")
+    let critical_v: i64 = if critical_pct > 0 { critical_pct } else { 100 }
+    let rollover: i64 = if jv_get_bool(payload, "rollover_enabled") { 1 } else { 0 }
+    let cat_param: sql.Val = if category_id > 0 { sql.int(category_id) } else { sql.null() }
+    let stamp: str = now_stamp()
+    let _ = sql.exec("INSERT INTO budgets(uuid, user_id, category_id, amount_cents, period, rollover_enabled, warn_pct, critical_pct, is_active, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)", [sql.text(uuid_v4()?), sql.int(user.id), cat_param, sql.int(amount), sql.text(period_v), sql.int(rollover), sql.int(warn_v), sql.int(critical_v), sql.text(stamp), sql.text(stamp)])?
+    let amount_txt: str = fmt_mad(amount)
+    ActionOutcome { ok: true, message: "تم إنشاء الميزانية بنجاح: $amount_txt د.م. / $period_v" }
+}
+
+/// إنشاء التزام متكرر — مثل executeCreateRecurringRule عبر خدمة الأصل.
+fn exec_create_recurring_rule(user: UserInfo, payload: std.json.Value) -> ActionOutcome needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let name: str = jv_get_str(payload, "name")
+    let tx_type: str = jv_get_str(payload, "type")
+    let amount: i64 = cents_of(jv_get_f64(payload, "amount"))
+    let account_id: i64 = jv_get_i64(payload, "account_id")
+    let category_id: i64 = jv_get_i64(payload, "category_id")
+    let frequency: str = jv_get_str(payload, "frequency")
+    let start_date: str = jv_get_str(payload, "start_date")
+    let auto_generate: bool = jv_get_bool(payload, "auto_generate")
+    if name.len() == 0 || amount <= 0 || start_date.len() == 0 {
+        return ActionOutcome { ok: false, message: "الاسم والمبلغ وتاريخ البدء مطلوبة" }
+    }
+    if tx_type != "income" && tx_type != "expense" {
+        return ActionOutcome { ok: false, message: "نوع الالتزام غير صالح" }
+    }
+    let freqs: std.Vec<str> = ["weekly", "monthly", "yearly"].to_vec()
+    let freq_ok: bool = freqs.contains(frequency)
+    if !freq_ok {
+        return ActionOutcome { ok: false, message: "التكرار يجب أن يكون أسبوعياً أو شهرياً أو سنوياً" }
+    }
+    // ملكية الحساب والتصنيف
+    let acc: Option<AccountRow> = sql.query_opt<AccountRow>("SELECT id, uuid, name, type, balance_cents, currency, color_hex, is_active FROM accounts WHERE id = ? AND user_id = ? AND deleted_at IS NULL", [sql.int(account_id), sql.int(user.id)])?
+    let .Some(account) = acc else {
+        return ActionOutcome { ok: false, message: "الحساب غير موجود أو غير مصرح" }
+    }
+    let cat: Option<CategoryRow> = sql.query_opt<CategoryRow>("SELECT id, name, icon, color_hex, is_system, 0 AS usage_90d, '' AS last_used FROM categories WHERE id = ? AND (user_id = ? OR is_system = 1) AND deleted_at IS NULL", [sql.int(category_id), sql.int(user.id)])?
+    let .Some(category) = cat else {
+        return ActionOutcome { ok: false, message: "التصنيف غير موجود أو غير مصرح" }
+    }
+    if account.is_active != 1 {
+        return ActionOutcome { ok: false, message: "الحساب غير نشط" }
+    }
+    let auto_val: i64 = if auto_generate { 1 } else { 0 }
+    let stamp: str = now_stamp()
+    let _ = sql.exec("INSERT INTO recurring_rules(uuid, user_id, name, type, amount_cents, frequency, start_date, next_due_at, auto_generate, is_active, category_id, account_id, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)", [sql.text(uuid_v4()?), sql.int(user.id), sql.text(name), sql.text(tx_type), sql.int(amount), sql.text(frequency), sql.text(start_date), sql.text(start_date), sql.int(auto_val), sql.int(category_id), sql.int(account_id), sql.text(stamp), sql.text(stamp)])?
+    let auto_label: str = if auto_generate { "تلقائي يوم الاستحقاق" } else { "بانتظار موافقتك عند كل استحقاق" }
+    ActionOutcome { ok: true, message: "تم إنشاء التزام «$name» بنجاح. أول استحقاق: $start_date، وطريقة التسجيل: $auto_label." }
+}

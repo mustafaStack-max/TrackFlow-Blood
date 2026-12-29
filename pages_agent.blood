@@ -1,0 +1,582 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// الوكيل الذكي — واجهة المحادثات: قائمة جانبية، فقاعات برسائل ماركداون،
+// مسار أدوات قابل للطي، بطاقات خطط العمل بالموافقة/الرفض — مثل Chat.jsx.
+// Agent chat UI: sidebar, markdown bubbles, tool trail, pending action cards.
+// ─────────────────────────────────────────────────────────────────────────────
+
+@derive(sql.Row)
+pub struct ConvRow {
+    pub id: i64,
+    pub uuid: str,
+    pub title: Option<str>,
+    pub interaction_id: Option<str>,
+    pub is_active: i64,
+    pub created_at: str,
+    pub updated_at: str,
+}
+
+@derive(sql.Row)
+pub struct MsgRow {
+    pub id: i64,
+    pub uuid: str,
+    pub conversation_id: i64,
+    pub role: str,
+    pub content: str,
+    pub tool_calls: str,
+    pub tokens_used: i64,
+    pub created_at: str,
+}
+
+fn md_to_html(src: str) -> str {
+    let r: md.Renderer = md.Renderer.html(md.Options.gfm())
+    let out: std.Vec<u8> = std.Vec.with_capacity<u8>(1024)
+    let bytes: [u8] = src
+    r.feed(bytes, mut out)
+    r.finish_into(mut out)
+    out.into_str_lossy()
+}
+
+/// قصّ آمن للحدود العربية (UTF-8) — لا يكسر حرفاً.
+fn safe_truncate(s: str, n_chars: u64) -> str {
+    let count: u64 = 0
+    let i: u64 = 0
+    while i < s.len() && count < n_chars {
+        let b: u8 = s.byte(i)
+        let w: u64 = if b < 0x80 { 1 } else if b < 0xE0 { 2 } else if b < 0xF0 { 3 } else { 4 }
+        i += w
+        count += 1
+    }
+    if i >= s.len() {
+        return s.clone()
+    }
+    s[0..i].clone()
+}
+
+fn char_count(s: str) -> u64 {
+    let count: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        let w: u64 = if b < 0x80 { 1 } else if b < 0xE0 { 2 } else if b < 0xF0 { 3 } else { 4 }
+        i += w
+        count += 1
+    }
+    count
+}
+
+pub fn conversations_of(user_id: i64) -> std.Vec<ConvRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_as<ConvRow>("SELECT id, uuid, title, interaction_id, is_active, created_at, updated_at FROM agent_conversations WHERE user_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC", [sql.int(user_id)])?
+}
+
+fn last_message_of(conversation_id: i64) -> Option<MsgRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_opt<MsgRow>("SELECT id, uuid, conversation_id, role, content, tool_calls, tokens_used, created_at FROM agent_messages WHERE conversation_id = ? ORDER BY id DESC LIMIT 1", [sql.int(conversation_id)])?
+}
+
+fn conversation_by_uuid(user_id: i64, uuid: str) -> Option<ConvRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_opt<ConvRow>("SELECT id, uuid, title, interaction_id, is_active, created_at, updated_at FROM agent_conversations WHERE uuid = ? AND user_id = ? AND deleted_at IS NULL", [sql.text(uuid), sql.int(user_id)])?
+}
+
+fn messages_of(conversation_id: i64) -> std.Vec<MsgRow> needs { sql.Db } fails { sql.Error } {
+    sql.query_as<MsgRow>("SELECT id, uuid, conversation_id, role, content, tool_calls, tokens_used, created_at FROM agent_messages WHERE conversation_id = ? ORDER BY id", [sql.int(conversation_id)])?
+}
+
+fn add_message(conversation_id: i64, role: str, content: str, tool_calls: str, tokens: i64) -> i64 needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let stamp: str = now_stamp()
+    let _ = sql.exec("INSERT INTO agent_messages(uuid, conversation_id, role, content, tool_calls, tool_results, metadata, tokens_used, created_at) VALUES(?, ?, ?, ?, ?, '[]', '{}', ?, ?)", [sql.text(uuid_v4()?), sql.int(conversation_id), sql.text(role), sql.text(content), sql.text(tool_calls), sql.int(tokens), sql.text(stamp)])?
+    sql.scalar<i64>("SELECT id FROM agent_messages WHERE conversation_id = ? ORDER BY id DESC LIMIT 1", [sql.int(conversation_id)])?
+}
+
+fn pending_of_conversation(user_id: i64, conversation_id: i64) -> std.Vec<PendingRow> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql.query_as<PendingRow>("SELECT id, token, user_id, message_id, action_type, payload, impact_json, status, expires_at, executed_at, created_at FROM pending_actions WHERE user_id = ? AND status = 'pending' AND expires_at > ? AND message_id IN (SELECT id FROM agent_messages WHERE conversation_id = ?) ORDER BY id", [sql.int(user_id), sql.text(now_stamp()), sql.int(conversation_id)])?
+}
+
+fn pending_count_of_conversation(user_id: i64, conversation_id: i64) -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql.scalar<i64>("SELECT COUNT(*) FROM pending_actions WHERE user_id = ? AND status = 'pending' AND expires_at > ? AND message_id IN (SELECT id FROM agent_messages WHERE conversation_id = ?)", [sql.int(user_id), sql.text(now_stamp()), sql.int(conversation_id)])?
+}
+
+// ── الصفحات ──
+
+pub fn page_agent_index(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let stats: NavStats = nav_stats(user.id)?
+    let (flash, flash_type): (str, str) = flash_of(ctx)
+    let content: str = build_agent_page(user, .None, csrf)?
+    let page: str = app_shell("/agent", "المساعد المالي الذكي", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)
+    html_response(200, page)
+}
+
+pub fn page_agent_show(req: http.Request, ctx: Ctx, csrf: str) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let uuid: str = agent_path_uuid(req)
+    let conv: Option<ConvRow> = conversation_by_uuid(user.id, uuid)?
+    let .Some(conversation) = conv else {
+        return redirect("/agent")
+    }
+    let stats: NavStats = nav_stats(user.id)?
+    let (flash, flash_type): (str, str) = flash_of(ctx)
+    let content: str = build_agent_page(user, .Some(conversation), csrf)?
+    let page: str = app_shell("/agent", "المساعد المالي الذكي", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)
+    html_response(200, page)
+}
+
+// ── بناء الواجهة ──
+
+fn build_agent_page(user: UserInfo, conv: Option<ConvRow>, csrf: str) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let s: str = page_head("المساعد المالي الذكي", "اسألني عن أموالك — أقرأ أرقامك الحقيقية قبل أي رأي", "")
+    let robot_ic: str = icon("robot")
+    let help_ic: str = icon("help")
+    // رأس الصفحة
+    s.push("<div class=\"card\" style=\"padding:0;overflow:hidden;margin-bottom:14px\">\n<div style=\"height:2px;background:linear-gradient(to right, var(--green), var(--cyan), var(--green))\"></div>\n<div style=\"display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px\">\n<div style=\"display:flex;align-items:center;gap:12px\">\n<div style=\"width:40px;height:40px;display:flex;align-items:center;justify-content:center;border:1px solid rgba(0,230,118,.35);background:rgba(0,230,118,.08);color:var(--green);box-shadow:0 0 16px rgba(0,230,118,.2)\">$robot_ic</div>\n<div>\n<div class=\"ar\" style=\"font-weight:700;font-size:1.05rem\">المساعد المالي الذكي</div>\n<div class=\"mono\" style=\"font-size:.58rem;letter-spacing:2px;color:var(--t4);margin-top:2px\">// AI AGENT // <span style=\"color:var(--green)\">GEMINI CONNECTED</span></div>\n</div>\n</div>\n<form method=\"post\" action=\"/agent\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<button class=\"btn btn-primary btn-sm\" type=\"submit\">+ محادثة جديدة</button>\n</form>\n</div>\n</div>\n")
+    // الشبكة: قائمة + محادثة
+    let sidebar: str = build_conversations_sidebar(user.id, conv, csrf)?
+    s.push("<div class=\"grid agent-grid\">\n")
+    s.push(sidebar)
+    s.push("<div class=\"card agent-chat\" style=\"padding:0;display:flex;flex-direction:column\">\n")
+    let chat: str = match conv {
+        .Some(c) => build_chat_area(user.id, c, csrf)?
+        .None => build_empty_state(csrf)
+    }
+    s.push(chat)
+    s.push("</div>\n</div>\n")
+    s.push("<div class=\"card\" style=\"margin-top:14px;padding:10px 14px\">\n<div class=\"ar\" style=\"display:flex;gap:8px;align-items:center;color:var(--t3);font-size:.78rem\">$help_ic الوكيل يقرأ أرقامك الحقيقية قبل أي رأي — ولا ينفّذ أي تغيير دون موافقتك الصريحة عبر بطاقة خطة العمل.</div>\n</div>\n")
+    s
+}
+
+fn build_conversations_sidebar(user_id: i64, active: Option<ConvRow>, csrf: str) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let convs: std.Vec<ConvRow> = conversations_of(user_id)?
+    let s: str = "<div class=\"card agent-side\" style=\"padding:0\">\n"
+    s.push("<div style=\"border-bottom:1px solid var(--b);padding:8px\">\n<div style=\"display:flex;gap:8px;align-items:center;border:1px solid var(--b);background:var(--card2);padding:6px 8px\">\n<span style=\"color:var(--t4)\">🔍</span>\n<input id=\"convSearch\" type=\"text\" placeholder=\"ابحث في محادثاتك...\" class=\"ar\" style=\"flex:1;background:transparent;border:none;outline:none;color:var(--t1);font-size:.68rem\">\n</div>\n</div>\n")
+    s.push("<div class=\"mono\" style=\"display:flex;justify-content:space-between;border-bottom:1px solid var(--b);padding:6px 12px;font-size:.55rem;letter-spacing:2px;color:var(--t4)\"><span>// CONVERSATIONS</span><span>${convs.len()}</span></div>\n")
+    s.push("<div id=\"convList\" style=\"max-height:52vh;overflow-y:auto\">\n")
+    if convs.len() == 0 {
+        s.push("<div class=\"ar\" style=\"padding:16px;text-align:center;font-size:.66rem;color:var(--t4)\">لا توجد محادثات بعد.</div>\n")
+    }
+    let active_uuid: str = match active {
+        .Some(c) => c.uuid
+        .None => ""
+    }
+    for i in 0..convs.len() {
+        let c: ConvRow = convs.get(i) ?? ConvRow { id: 0, uuid: "", title: .None, interaction_id: .None, is_active: 1, created_at: "", updated_at: "" }
+        let title: str = c.title ?? "محادثة جديدة"
+        let title_esc: str = esc(title)
+        let is_active_str: str = if c.uuid == active_uuid { "active" } else { "" }
+        let pending_n: i64 = pending_count_of_conversation(user_id, c.id)?
+        let pending_badge: str = if pending_n > 0 {
+            "<div style=\"margin-top:6px\"><span class=\"badge-amber\">🛡 بانتظار موافقتك</span></div>\n"
+        } else {
+            ""
+        }
+        let last_msg: str = match last_message_of(c.id)? {
+            .Some(m) => {
+                let arrow: str = if m.role == "user" { "←" } else { "→" }
+                let preview: str = esc(safe_truncate(m.content, 42))
+                "<div class=\"ar\" style=\"margin-top:4px;display:flex;gap:4px;font-size:.6rem;color:var(--t4);overflow:hidden\"><span>$arrow</span><span style=\"white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">$preview</span></div>\n"
+            }
+            .None => ""
+        }
+        let active_bar: str = if c.uuid == active_uuid { "<span style=\"position:absolute;top:0;bottom:0;right:0;width:2px;background:var(--green);box-shadow:0 0 8px var(--green)\"></span>\n" } else { "" }
+        let updated: str = c.updated_at[11..16].clone()
+        s.push("<div data-conv=\"$title_esc ${esc(updated)}\" class=\"conv-item $is_active_str\" style=\"position:relative\">\n$active_bar<a class=\"conv-link\" href=\"/agent/${c.uuid}\" style=\"display:block;padding:10px 16px 10px 12px\">\n<div style=\"display:flex;justify-content:space-between;gap:8px\"><span class=\"ar\" style=\"font-size:.7rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">$title_esc</span><span class=\"mono\" style=\"font-size:.5rem;color:var(--t4)\">$updated</span></div>\n$last_msg$pending_badge</a>\n<form method=\"post\" action=\"/agent/${c.uuid}/delete\" style=\"position:absolute;top:8px;left:8px\" data-confirm=\"حذف المحادثة نهائياً؟\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<button class=\"btn-icon danger\" type=\"submit\" title=\"حذف\">🗑</button>\n</form>\n</div>\n")
+    }
+    s.push("</div>\n</div>\n")
+    s
+}
+
+fn build_empty_state(csrf: str) -> str {
+    let s: str = "<div style=\"margin:auto;display:flex;flex-direction:column;align-items:center;gap:16px;text-align:center;padding:40px 20px\">\n"
+    s.push("<div style=\"width:72px;height:72px;display:flex;align-items:center;justify-content:center;border:1px solid rgba(0,230,118,.35);background:rgba(0,230,118,.08);color:var(--green);box-shadow:0 0 36px rgba(0,230,118,.2);font-size:32px\">🤖</div>\n")
+    s.push("<div class=\"head-font\" style=\"font-size:1.3rem;font-weight:700;letter-spacing:2px\">مساعدك المالي <span style=\"color:var(--green)\">الذكي</span></div>\n")
+    s.push("<p class=\"ar\" style=\"max-width:420px;font-size:.74rem;line-height:1.8;color:var(--t3)\">اسألني بأي لغة طبيعية عن أموالك، أو اطلب إضافة معاملة أو إنشاء ميزانية — سأعرض دائماً خطة عمل واضحة قبل أي تنفيذ.</p>\n")
+    s.push("<form method=\"post\" action=\"/agent\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<button class=\"btn btn-primary\" type=\"submit\">ابدأ محادثة جديدة</button>\n</form>\n</div>\n")
+    s
+}
+
+fn build_chat_area(user_id: i64, conv: ConvRow, csrf: str) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let msgs: std.Vec<MsgRow> = messages_of(conv.id)?
+    let pending: std.Vec<PendingRow> = pending_of_conversation(user_id, conv.id)?
+    let s: str = "<div class=\"agent-msgs\" id=\"agentMsgs\" style=\"height:58vh;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:16px\">\n"
+    let prev_day: str = ""
+    for i in 0..msgs.len() {
+        let m: MsgRow = msgs.get(i) ?? MsgRow { id: 0, uuid: "", conversation_id: 0, role: "assistant", content: "", tool_calls: "[]", tokens_used: 0, created_at: "" }
+        let day: str = m.created_at[0..10].clone()
+        if day != prev_day {
+            let sep: str = day_separator(day)
+            s.push(sep)
+            prev_day = day
+        }
+        s.push(message_row(m))
+    }
+    // بطاقات خطط العمل بانتظار الموافقة
+    for i in 0..pending.len() {
+        let a: PendingRow = pending.get(i) ?? PendingRow { id: 0, token: "", user_id: 0, message_id: .None, action_type: "", payload: "{}", impact_json: "{}", status: "pending", expires_at: "", executed_at: .None, created_at: "" }
+        s.push(pending_action_card(a, csrf))
+    }
+    s.push("</div>\n")
+    // الملحن (Composer)
+    let closed: bool = conv.is_active != 1
+    if closed {
+        s.push("<div class=\"ar\" style=\"border-top:1px solid var(--b);padding:14px;text-align:center;color:var(--t4);font-size:.8rem\">هذه المحادثة مغلقة — ابدأ محادثة جديدة للمتابعة.</div>\n")
+    } else {
+        s.push("<div style=\"border-top:1px solid var(--b);padding:8px;display:flex;gap:6px;overflow-x:auto;background:var(--card2)\">\n")
+        let quicks: std.Vec<str> = ["كم صرفت هذا الشهر؟", "ما هي أعلى 3 تصنيفات إنفاقاً؟", "هل أنا ضمن الميزانية؟", "أعطني ملخصاً مالياً لآخر 3 أشهر", "اقترح لي ميزانية للطعام", "أضف مصروف قهوة بـ 25 درهم"].to_vec()
+        for i in 0..quicks.len() {
+            let q_txt: str = quicks.get(i) ?? ""
+            let q_esc: str = esc(q_txt)
+            s.push("<button type=\"button\" class=\"qa-chip\" data-qa-text=\"$q_esc\">$q_esc</button>\n")
+        }
+        s.push("</div>\n")
+        s.push("<form method=\"post\" action=\"/agent/${conv.uuid}/chat\" style=\"border-top:1px solid var(--b);padding:12px\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<textarea id=\"agentInput\" name=\"message\" class=\"ar\" rows=\"2\" maxlength=\"2000\" placeholder=\"اكتب سؤالك للمساعد المالي...\" style=\"width:100%;background:var(--card2);border:1px solid var(--b);color:var(--t1);padding:10px 12px;border-radius:6px;resize:vertical;outline:none;font-family:inherit\" required></textarea>\n<div style=\"display:flex;justify-content:flex-end;margin-top:8px\">\n<button class=\"btn btn-primary btn-sm\" type=\"submit\">إرسال ⏎</button>\n</div>\n</form>\n")
+    }
+    s
+}
+
+fn day_separator(day: str) -> str needs { std.sys.Clock } {
+    let d: std.time.Date = std.time.parse_date(day) ?? now_local().date
+    let weekday: str = match std.time.weekday(d) {
+        std.time.Weekday.Mon => "الاثنين"
+        std.time.Weekday.Tue => "الثلاثاء"
+        std.time.Weekday.Wed => "الأربعاء"
+        std.time.Weekday.Thu => "الخميس"
+        std.time.Weekday.Fri => "الجمعة"
+        std.time.Weekday.Sat => "السبت"
+        std.time.Weekday.Sun => "الأحد"
+    }
+    let month: str = ar_month_long(d.month.to_u32())
+    let day_n: u32 = d.day.to_u32()
+    "<div style=\"display:flex;align-items:center;gap:12px;margin:2px 0\"><span style=\"flex:1;height:1px;background:linear-gradient(to left, transparent, var(--b), transparent)\"></span><span class=\"mono\" style=\"border:1px solid var(--b);padding:2px 8px;font-size:.55rem;letter-spacing:1px;color:var(--t4);background:var(--card2)\">$weekday $day_n $month</span><span style=\"flex:1;height:1px;background:linear-gradient(to right, transparent, var(--b), transparent)\"></span></div>\n"
+}
+
+fn message_row(m: MsgRow) -> str {
+    let is_user: bool = m.role == "user"
+    let s: str = "<div class=\"msg-row\" style=\"display:flex;gap:12px;flex-shrink:0;flex-direction:row"
+    if is_user {
+        s.push("-reverse")
+    }
+    s.push("\">\n")
+    let avatar_color: str = if is_user { "var(--cyan)" } else { "var(--green)" }
+    let emoji: str = if is_user { "👤" } else { "🤖" }
+    s.push("<div style=\"width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid ${avatar_color}55;background:${avatar_color}12;color:$avatar_color;box-shadow:0 0 10px ${avatar_color}22;flex-shrink:0\">$emoji</div>\n")
+    let time: str = m.created_at[11..16].clone()
+    let who: str = if is_user { "أنت" } else { "TRACKFLOW AI" }
+    let who_color: str = if is_user { "var(--cyan)" } else { "var(--green)" }
+    s.push("<div style=\"display:flex;flex-direction:column;gap:4px;min-width:0;max-width:82%;")
+    if is_user {
+        s.push("align-items:flex-end")
+    }
+    s.push("\">\n<div style=\"display:flex;align-items:center;gap:8px\"><span class=\"mono\" style=\"font-size:.55rem;letter-spacing:1.5px;color:$who_color\">$who</span><span class=\"mono\" style=\"font-size:.52rem;color:var(--t4)\">$time</span></div>\n")
+    let bubble_border: str = if is_user {
+        "border:1px solid rgba(0,212,255,.25);background:linear-gradient(135deg, rgba(0,212,255,.08), rgba(0,212,255,.03));border-left:2px solid rgba(0,212,255,.4)"
+    } else {
+        "border:1px solid var(--b);background:var(--card2);border-right:2px solid rgba(0,230,118,.4)"
+    }
+    let content_html: str = if is_user {
+        let plain: str = esc(m.content)
+        "<p class=\"ar\" style=\"white-space:pre-wrap;font-size:.8rem;line-height:1.9\">$plain</p>"
+    } else {
+        md_to_html(m.content)
+    }
+    let content_clone: str = esc(m.content)
+    s.push("<div class=\"msg-body md\" style=\"$bubble_border;padding:12px 16px;width:100%;border-radius:6px\">$content_html</div>\n")
+    // مسار الأدوات
+    if !is_user {
+        let trail: str = tool_trail(m.tool_calls)
+        s.push(trail)
+        s.push("<button type=\"button\" class=\"copy-btn mono\" data-copy=\"$content_clone\" style=\"border:1px solid var(--b);background:var(--card);color:var(--t4);font-size:.52rem;padding:2px 6px\">نسخ</button>\n")
+    }
+    s.push("</div>\n</div>\n")
+    s
+}
+
+fn tool_trail(tool_calls_json: str) -> str {
+    let v: std.json.Value = std.json.Value.parse(tool_calls_json) catch { std.json.Bad { .. } => std.json.Value.Null }
+    let n: u64 = v.len()
+    if n == 0 {
+        return ""
+    }
+    let s: str = "<details style=\"border:1px solid var(--b);background:var(--card);border-radius:6px\">\n<summary class=\"mono\" style=\"padding:4px 10px;font-size:.55rem;letter-spacing:1px;color:var(--t4);cursor:pointer\">$n TOOL"
+    if n > 1 {
+        s.push("S")
+    }
+    s.push(" <span style=\"color:var(--cyan)\">⚡</span>")
+    for i in 0..n {
+        match v.at_view(i) {
+            .Some(call) => {
+                let name: str = jv_get_str(call, "name")
+                s.push(" <span class=\"mono\" style=\"border:1px solid rgba(0,212,255,.25);color:var(--cyan);background:rgba(0,212,255,.05);padding:1px 6px;font-size:.55rem\">$name</span>")
+            }
+            .None => ()
+        }
+    }
+    s.push("</summary>\n<pre class=\"mono\" style=\"max-height:160px;overflow:auto;white-space:pre-wrap;border-top:1px solid var(--b);padding:8px 10px;font-size:.58rem;color:var(--t3)\">")
+    let details: str = jv_encode(v)
+    s.push(esc(details))
+    s.push("</pre>\n</details>\n")
+    s
+}
+
+fn action_meta(action_type: str) -> (str, str) {
+    match action_type {
+        "create_transaction" => ("💳", "إضافة معاملة جديدة")
+        "create_category" => ("🏷️", "إنشاء تصنيف جديد")
+        "create_budget" => ("📊", "إنشاء ميزانية جديدة")
+        "update_transaction" => ("✏️", "تعديل معاملة")
+        "update_budget" => ("✏️", "تعديل ميزانية")
+        "create_recurring_rule" => ("🔁", "إنشاء التزام متكرر")
+        _ => ("⚙️", action_type.clone())
+    }
+}
+
+fn pending_action_card(a: PendingRow, csrf: str) -> str {
+    let (meta_icon, meta_label): (str, str) = action_meta(a.action_type)
+    let impact: std.json.Value = std.json.Value.parse(a.impact_json) catch { std.json.Bad { .. } => std.json.Value.Null }
+    let s: str = "<div class=\"action-card\" style=\"flex-shrink:0;overflow:hidden;border:1px solid rgba(255,193,7,.4);background:linear-gradient(160deg, rgba(255,193,7,.06), var(--card2) 45%);border-radius:6px\">\n<div style=\"height:2px;background:linear-gradient(to right, transparent, var(--amber), transparent)\"></div>\n<div style=\"padding:16px;display:flex;flex-direction:column;gap:12px\">\n"
+    s.push("<div style=\"display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px\">\n<div style=\"display:flex;align-items:center;gap:10px\"><span style=\"width:36px;height:36px;display:flex;align-items:center;justify-content:center;border:1px solid rgba(255,193,7,.4);background:rgba(255,193,7,.1)\">$meta_icon</span>\n<div>\n<div class=\"ar\" style=\"display:flex;align-items:center;gap:6px;font-size:.78rem;font-weight:700;color:var(--amber)\">🛡 خطة عمل بانتظار موافقتك</div>\n<div class=\"ar\" style=\"font-size:.62rem;color:var(--t3);margin-top:2px\">$meta_label</div>\n</div></div>\n<span class=\"mono\" style=\"display:flex;align-items:center;gap:4px;border:1px solid rgba(255,193,7,.3);color:var(--t3);font-size:.55rem;padding:4px 8px\">⏱ تنتهي ${a.expires_at[11..16].clone()}</span>\n</div>\n")
+    // تفاصيل الأثر حسب النوع
+    s.push(impact_details(a, impact))
+    s.push("<div style=\"display:flex;flex-wrap:wrap;gap:8px;padding-top:4px\">\n<form method=\"post\" action=\"/agent/actions/${a.token}/approve\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<button class=\"btn btn-primary btn-sm\" type=\"submit\">✓ أوافق ونفّذ</button>\n</form>\n<form method=\"post\" action=\"/agent/actions/${a.token}/reject\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<button class=\"btn btn-sm\" type=\"submit\" style=\"border-color:var(--red);color:var(--red)\">✕ إلغاء</button>\n</form>\n</div>\n</div>\n</div>\n")
+    s
+}
+
+fn impact_details(a: PendingRow, impact: std.json.Value) -> str {
+    let payload: std.json.Value = std.json.Value.parse(a.payload) catch { std.json.Bad { .. } => std.json.Value.Null }
+    let s: str = ""
+    if a.action_type == "create_transaction" {
+        let desc: str = jv_get_str(payload, "description")
+        let amount: i64 = cents_of(jv_get_f64(payload, "amount"))
+        let tx_type: str = jv_get_str(payload, "type")
+        let date: str = jv_get_str(payload, "transaction_date")
+        let pay: str = jv_get_str(payload, "payment_method")
+        let amount_txt: str = fmt_mad(amount)
+        s.push("<div class=\"impact-box\"><div class=\"impact-row\"><span>الوصف</span><b>${esc(desc)}</b></div><div class=\"impact-row\"><span>المبلغ</span><b style=\"color:var(--red)\">$amount_txt د.م. ${if tx_type == "expense" { "(مصروف)" } else { "(دخل)" }}</b></div><div class=\"impact-row\"><span>التاريخ</span><b>$date</b></div><div class=\"impact-row\"><span>طريقة الدفع</span><b>$pay</b></div></div>\n")
+        // أثر الحساب
+        match impact.get_view("account") {
+            .Some(acc_v) => {
+                let name: str = jv_get_str(acc_v, "name")
+                let before: str = jv_get_str(acc_v, "balance_before")
+                let after: str = jv_get_str(acc_v, "balance_after")
+                let sufficient: str = jv_get_str(acc_v, "sufficient")
+                let warn: str = if sufficient == "false" { "<div class=\"ar\" style=\"text-align:center;font-size:.6rem;color:var(--red)\">⚠️ الرصيد غير كافٍ لهذه المعاملة</div>\n" } else { "" }
+                s.push("<div class=\"impact-box\"><div class=\"ar\" style=\"font-size:.62rem;color:var(--t3);margin-bottom:6px\">رصيد «${esc(name)}»</div><div style=\"display:flex;align-items:center;justify-content:center;gap:10px\"><span class=\"mono\" style=\"font-size:.78rem\">$before</span><span style=\"color:var(--amber)\">←</span><span class=\"mono\" style=\"font-size:.82rem;font-weight:700;color:var(--green)\">$after</span></div>$warn</div>\n")
+            }
+            .None => ()
+        }
+        // أثر الميزانية
+        match impact.get_view("budget") {
+            .Some(b_v) => {
+                let bname: str = jv_get_str(b_v, "budget_name")
+                let pct: i64 = jv_get_i64(b_v, "percentage_after")
+                let spent: str = jv_get_str(b_v, "spent_after")
+                let limit: str = jv_get_str(b_v, "amount_limit")
+                let remaining: str = jv_get_str(b_v, "remaining_after")
+                let status: str = jv_get_str(b_v, "status_after")
+                let bar_color: str = if status == "exceeded" { "var(--red)" } else if status == "warning" { "var(--amber)" } else { "var(--green)" }
+                let bar_w: i64 = if pct > 100 { 100 } else if pct < 2 { 2 } else { pct }
+                s.push("<div class=\"impact-box\"><div style=\"display:flex;justify-content:space-between;align-items:center;margin-bottom:6px\"><span class=\"ar\" style=\"font-size:.62rem;color:var(--t3)\">ميزانية «${esc(bname)}»</span><span class=\"mono\" style=\"font-size:.6rem;font-weight:700;color:$bar_color\">$pct%</span></div><div class=\"pbar\"><i style=\"width:$bar_w%;background:$bar_color\"></i></div><div class=\"mono\" style=\"display:flex;justify-content:space-between;font-size:.55rem;color:var(--t4);margin-top:6px\"><span>صُرف: $spent</span><span>الحد: $limit</span><span>يتبقى: $remaining</span></div></div>\n")
+            }
+            .None => ()
+        }
+        return s
+    }
+    if a.action_type == "create_category" {
+        let name: str = jv_get_str(impact, "category_name")
+        let color: str = jv_get_str(impact, "color_hex")
+        let warning: str = jv_get_str(impact, "warning")
+        let warn_row: str = if warning.len() > 0 { "<div class=\"ar\" style=\"border:1px solid rgba(244,67,54,.4);color:var(--red);background:rgba(244,67,54,.05);font-size:.62rem;padding:4px 8px;margin-top:8px\">$warning</div>\n" } else { "" }
+        s.push("<div class=\"impact-box\" style=\"display:flex;flex-wrap:wrap;align-items:center;gap:12px\"><span style=\"width:36px;height:36px;border:1px solid ${color}66;background:${color}18;display:flex;align-items:center;justify-content:center\"><span style=\"width:16px;height:16px;background:$color\"></span></span><div style=\"flex:1\"><div class=\"impact-row\"><span>اسم التصنيف</span><b>${esc(name)}</b></div><div class=\"impact-row\"><span>الرمز اللوني</span><b class=\"mono\">$color</b></div></div>$warn_row</div>\n")
+        return s
+    }
+    if a.action_type == "create_budget" {
+        let amount: i64 = cents_of(jv_get_f64(payload, "amount"))
+        let period_label: str = jv_get_str(impact, "period_label")
+        let warn_at: i64 = jv_get_i64(impact, "warn_at")
+        let critical_at: i64 = jv_get_i64(impact, "critical_at")
+        let warning: str = jv_get_str(impact, "warning")
+        let cat_name: str = match impact.get_view("category") {
+            .Some(c_v) => jv_get_str(c_v, "name")
+            .None => "ميزانية شاملة"
+        }
+        let amount_txt: str = fmt_mad(amount)
+        let warn_txt: str = fmt_mad(warn_at)
+        let critical_txt: str = fmt_mad(critical_at)
+        let warn_row: str = if warning.len() > 0 { "<div class=\"ar\" style=\"border:1px solid rgba(244,67,54,.4);color:var(--red);background:rgba(244,67,54,.05);font-size:.62rem;padding:4px 8px;margin-top:8px\">$warning</div>\n" } else { "" }
+        s.push("<div class=\"impact-box\"><div class=\"impact-row\"><span>التصنيف</span><b>${esc(cat_name)}</b></div><div class=\"impact-row\"><span>المبلغ</span><b style=\"color:var(--green)\">$amount_txt د.م. / $period_label</b></div><div class=\"impact-row\"><span>تنبيه تحذيري عند</span><b>$warn_txt د.م.</b></div><div class=\"impact-row\"><span>تنبيه حرج عند</span><b style=\"color:var(--red)\">$critical_txt د.م.</b></div>$warn_row</div>\n")
+        return s
+    }
+    if a.action_type == "create_recurring_rule" {
+        let name: str = jv_get_str(impact, "rule_name")
+        let type_label: str = jv_get_str(impact, "type_label")
+        let amount: i64 = cents_of(jv_get_f64(payload, "amount"))
+        let freq_label: str = jv_get_str(impact, "frequency_label")
+        let monthly: i64 = jv_get_i64(impact, "monthly_equivalent")
+        let yearly: i64 = jv_get_i64(impact, "yearly_equivalent")
+        let reg_label: str = jv_get_str(impact, "registration_label")
+        let amount_txt: str = fmt_mad(amount)
+        let monthly_txt: str = fmt_mad(monthly)
+        let yearly_txt: str = fmt_mad(yearly)
+        s.push("<div class=\"impact-box\"><div class=\"impact-row\"><span>الاسم</span><b>${esc(name)}</b></div><div class=\"impact-row\"><span>النوع</span><b>$type_label</b></div><div class=\"impact-row\"><span>المبلغ</span><b>$amount_txt د.م.</b></div><div class=\"impact-row\"><span>التكرار</span><b>$freq_label</b></div><div class=\"impact-row\"><span>المعادل الشهري</span><b>$monthly_txt د.م.</b></div><div class=\"impact-row\"><span>المعادل السنوي</span><b>$yearly_txt د.م.</b></div><div class=\"impact-row\"><span>التسجيل</span><b>$reg_label</b></div></div>\n")
+        return s
+    }
+    s
+}
+
+// ── المعالجات ──
+
+pub fn handle_agent_create(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    // إغلاق المحادثات الخاملة (24 ساعة — idle_close_hours في الأصل)
+    let idle: str = stamp_from_unix(unix_now() - 86400)
+    let _ = sql.exec("UPDATE agent_conversations SET is_active = 0 WHERE user_id = ? AND is_active = 1 AND updated_at < ?", [sql.int(user.id), sql.text(idle)])?
+    let stamp: str = now_stamp()
+    let uuid: str = uuid_v4()?
+    let _ = sql.exec("INSERT INTO agent_conversations(uuid, user_id, title, is_active, created_at, updated_at) VALUES(?, ?, 'محادثة جديدة', 1, ?, ?)", [sql.text(uuid), sql.int(user.id), sql.text(stamp), sql.text(stamp)])?
+    let conv_id: i64 = sql.scalar<i64>("SELECT id FROM agent_conversations WHERE uuid = ?", [sql.text(uuid)])?
+    let welcome: str = "مرحباً! أنا مساعدك المالي الذكي في TrackFlow. 🤖\n\nيمكنني مساعدتك في:\n• 💰 تحليل مصاريفك ودخلك\n• 📊 متابعة ميزانياتك\n• ➕ إضافة معاملات (بموافقتك)\n• 🏷️ اقتراح تصنيفات ذكية\n• 📈 توقعات مالية مخصصة\n\nماذا تريد أن تعرف عن أموالك اليوم؟"
+    let _ = add_message(conv_id, "assistant", welcome, "[]", 0)?
+    redirect("/agent/$uuid")
+}
+
+pub fn handle_agent_chat(req: http.Request, ctx: Ctx) -> http.Response needs { http.Client, sql.Db, AgentCfg, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let uuid: str = agent_path_uuid(req)
+    let conv: Option<ConvRow> = conversation_by_uuid(user.id, uuid)?
+    let .Some(conversation) = conv else {
+        return redirect("/agent")
+    }
+    let pairs: std.Vec<(str, str)> = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+    let message: str = form_str(pairs, "message").trim()
+    if message.len() == 0 {
+        return back_with_err(ctx, "/agent/$uuid", "الرسالة فارغة")?
+    }
+    if message.len() > 2000 {
+        return back_with_err(ctx, "/agent/$uuid", "الرسالة أطول من 2000 حرف")?
+    }
+    // ★ حد يومي للرسائل لكل مستخدم (120)
+    let today: str = today_iso()
+    let sent_today: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM agent_messages m JOIN agent_conversations c ON m.conversation_id = c.id WHERE c.user_id = ? AND m.role = 'user' AND m.created_at >= ?", [sql.int(user.id), sql.text(today)])?
+    if sent_today >= AGENT_DAILY_MESSAGES {
+        return back_with_err(ctx, "/agent/$uuid", "وصلت إلى الحد اليومي لرسائل المساعد. حاول غداً.")?
+    }
+    // حفظ رسالة المستخدم
+    let message_id: i64 = add_message(conversation.id, "user", message, "[]", 0)?
+    // عنوان المحادثة من أول رسالة
+    let user_count: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM agent_messages WHERE conversation_id = ? AND role = 'user'", [sql.int(conversation.id)])?
+    if user_count == 1 {
+        let base: str = safe_truncate(message, 50)
+        let suffix: str = if char_count(message) > 50 { "..." } else { "" }
+        let title: str = "$base$suffix"
+        let _ = sql.exec("UPDATE agent_conversations SET title = ?, updated_at = ? WHERE id = ?", [sql.text(title), sql.text(now_stamp()), sql.int(conversation.id)])?
+    }
+    // دور الوكيل (جولات أدوات ثم رد)
+    let prev_interaction: str = conversation.interaction_id ?? ""
+    let outcome: AgentOutcome = agent_run(user, message_id, message, prev_interaction)?
+    // حفظ رد المساعد
+    let _ = add_message(conversation.id, "assistant", outcome.text, outcome.tool_log_json, outcome.total_tokens)?
+    // تحديث المحادثة
+    let _ = sql.exec("UPDATE agent_conversations SET interaction_id = ?, updated_at = ? WHERE id = ?", [sql.text(outcome.interaction_id), sql.text(now_stamp()), sql.int(conversation.id)])?
+    redirect("/agent/$uuid")
+}
+
+pub fn handle_agent_close(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let uuid: str = agent_path_uuid(req)
+    let conv: Option<ConvRow> = conversation_by_uuid(user.id, uuid)?
+    let .Some(conversation) = conv else {
+        return redirect("/agent")
+    }
+    let _ = sql.exec("UPDATE agent_conversations SET is_active = 0, updated_at = ? WHERE id = ?", [sql.text(now_stamp()), sql.int(conversation.id)])?
+    back_with_ok(ctx, "/agent", "تم إغلاق المحادثة.")?
+}
+
+pub fn handle_agent_destroy(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let uuid: str = agent_path_uuid(req)
+    let conv: Option<ConvRow> = conversation_by_uuid(user.id, uuid)?
+    let .Some(conversation) = conv else {
+        return redirect("/agent")
+    }
+    let _ = sql.exec("UPDATE agent_conversations SET deleted_at = ? WHERE id = ?", [sql.text(now_stamp()), sql.int(conversation.id)])?
+    back_with_ok(ctx, "/agent", "تم حذف المحادثة.")?
+}
+
+pub fn handle_agent_approve(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let token: str = agent_action_token(req)
+    let result: ActionOutcome = agent_approve_action(user, token)?
+    // رسالة تأكيد في محادثة الإجراء
+    let conv_uuid: str = conversation_of_action(user.id, token)?
+    if conv_uuid.len() > 0 {
+        let conv: Option<ConvRow> = conversation_by_uuid(user.id, conv_uuid)?
+        match conv {
+            .Some(c) => {
+                let ok_msg: str = "✅ "
+                ok_msg.push(result.message)
+                let _ = add_message(c.id, "assistant", ok_msg, "[]", 0)?
+            }
+            .None => ()
+        }
+    }
+    if result.ok {
+        return back_with_ok(ctx, "/agent/$conv_uuid", result.message)?
+    }
+    back_with_err(ctx, "/agent/$conv_uuid", "فشل التنفيذ: ${result.message}")?
+}
+
+pub fn handle_agent_reject(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let token: str = agent_action_token(req)
+    let result: ActionOutcome = agent_reject_action(user, token)?
+    let conv_uuid: str = conversation_of_action(user.id, token)?
+    if conv_uuid.len() > 0 {
+        let conv: Option<ConvRow> = conversation_by_uuid(user.id, conv_uuid)?
+        match conv {
+            .Some(c) => {
+                let _ = add_message(c.id, "assistant", "❌ تم إلغاء الإجراء بناءً على طلبك.", "[]", 0)?
+            }
+            .None => ()
+        }
+    }
+    if result.ok {
+        return back_with_ok(ctx, "/agent/$conv_uuid", "تم إلغاء الإجراء.")?
+    }
+    back_with_err(ctx, "/agent/$conv_uuid", "فشل الإلغاء: ${result.message}")?
+}
+
+fn conversation_of_action(user_id: i64, token: str) -> str needs { sql.Db } fails { sql.Error } {
+    sql.scalar_opt<str>("SELECT c.uuid FROM pending_actions p JOIN agent_messages m ON p.message_id = m.id JOIN agent_conversations c ON m.conversation_id = c.id WHERE p.token = ? AND p.user_id = ?", [sql.text(token), sql.int(user_id)])? ?? ""
+}
+
+/// استخراج {uuid} من مسار /agent/{uuid}/chat أو /agent/{uuid}/close أو /agent/{uuid}/delete.
+pub fn agent_path_uuid(req: http.Request) -> str {
+    let path: str = std.bytes.to_str(req.path()) ?? ""
+    // أزل البادئة /agent/
+    let rest: str = path[7..path.len()].clone()
+    // أزل اللاحقة /chat أو /close أو /delete
+    let idx: u64 = rest.find("/") catch { std.NotFound {} => return rest }
+    rest[0..idx].clone()
+}
+
+/// استخراج {token} من مسار /agent/actions/{token}/approve|reject.
+pub fn agent_action_token(req: http.Request) -> str {
+    let path: str = std.bytes.to_str(req.path()) ?? ""
+    let rest: str = path[15..path.len()].clone()
+    let idx: u64 = rest.find("/") catch { std.NotFound {} => return rest }
+    rest[0..idx].clone()
+}

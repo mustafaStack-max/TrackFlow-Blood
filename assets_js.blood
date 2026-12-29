@@ -230,43 +230,47 @@ pub const APP_JS: str = r###"(function () {
   });
 
   /* ── الوكيل الذكي ── */
-  window.tfAgentSend = function (convUuid) {
-    var ta = $("#agentInput");
-    var text = ta.value.trim();
-    if (!text) { return; }
-    var msgs = $("#agentMsgs");
-    var div = document.createElement("div");
-    div.className = "msg user";
-    div.textContent = text;
-    msgs.appendChild(div);
-    ta.value = "";
-    msgs.scrollTop = msgs.scrollHeight;
-    var thinking = document.createElement("div");
-    thinking.className = "msg bot";
-    thinking.id = "agentThinking";
-    thinking.innerHTML = '<span style="color:var(--t4)">يفكّر…</span>';
-    msgs.appendChild(thinking);
-    msgs.scrollTop = msgs.scrollHeight;
-    fetch("/agent/" + convUuid + "/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() },
-      body: JSON.stringify({ message: text })
-    }).then(function (r) { return r.json(); }).then(function (d) {
-      thinking.remove();
-      if (d.error) {
-        var err = document.createElement("div");
-        err.className = "msg bot";
-        err.innerHTML = '<span style="color:var(--red)">' + d.error + "</span>";
-        msgs.appendChild(err);
-      } else if (d.reload) {
-        window.location = "/agent/" + convUuid;
-      }
-      msgs.scrollTop = msgs.scrollHeight;
-    }).catch(function () {
-      thinking.remove();
-      alert("تعذر الاتصال بالخادم");
+  // بحث المحادثات في الشريط الجانبي (تصفية فورية)
+  var convSearch = $("#convSearch");
+  if (convSearch) {
+    convSearch.addEventListener("input", function () {
+      var q = this.value.trim();
+      var items = $$("#convList [data-conv]");
+      items.forEach(function (it) {
+        it.style.display = !q || (it.getAttribute("data-conv") || "").indexOf(q) >= 0 ? "" : "none";
+      });
     });
-  };
+  }
+  // أسئلة سريعة: تملأ مربع الكتابة
+  $$("[data-qa-chip-text]").forEach(function (chip) {
+    chip.addEventListener("click", function () {
+      var ta = $("#agentInput");
+      if (ta) { ta.value = this.getAttribute("data-qa-chip-text"); ta.focus(); }
+    });
+  });
+  // نسخ رد المساعد
+  $$("[data-copy]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var txt = this.getAttribute("data-copy") || "";
+      if (navigator.clipboard) { navigator.clipboard.writeText(txt); }
+      var old = this.textContent;
+      this.textContent = "نُسخ ✓";
+      var b = this;
+      setTimeout(function () { b.textContent = old; }, 1400);
+    });
+  });
+  // تمرير المحادثة للأسفل + تركيز الكتابة
+  var agentMsgs = $("#agentMsgs");
+  if (agentMsgs) { agentMsgs.scrollTop = agentMsgs.scrollHeight; }
+  var agentInput = $("#agentInput");
+  if (agentInput) {
+    agentInput.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+        this.form.submit();
+      }
+    });
+    agentInput.focus();
+  }
 
   /* ── المخططات: تلميح تفاعلي ── */
   var tip = null;

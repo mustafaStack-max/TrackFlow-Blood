@@ -419,4 +419,42 @@ svg.chart text { font-family: "Share Tech Mono", monospace; }
 }
 @media (max-width: 700px) { .tb-search { display: none; } }
 @media print { aside.side, .topbar { display: none; } }
+
+/* ── الوكيل الذكي ── */
+.agent-grid { display: grid; grid-template-columns: 300px 1fr; gap: 14px; align-items: start; }
+.conv-item { border-bottom: 1px solid rgba(255,255,255,.08); transition: background .15s; }
+.conv-item:hover { background: rgba(255,255,255,.04); }
+.conv-item.active { background: rgba(0,230,118,.07); }
+.conv-link { text-decoration: none; color: inherit; }
+.conv-item.active .ar { color: var(--green); }
+.badge-amber { display: inline-flex; align-items: center; gap: 4px; border: 1px solid rgba(255,193,7,.4); color: var(--amber); background: rgba(255,193,7,.06); font-size: .52rem; padding: 2px 6px; }
+.btn-icon { border: 1px solid rgba(244,67,54,.3); background: var(--card); color: var(--red); cursor: pointer; padding: 3px 7px; font-size: .7rem; opacity: 0; transition: opacity .15s; }
+.conv-item:hover .btn-icon { opacity: 1; }
+.btn-icon:hover { background: rgba(244,67,54,.12); }
+.qa-chip { white-space: nowrap; border: 1px solid var(--b); color: var(--t3); background: var(--card); font-family: inherit; font-size: .6rem; padding: 4px 10px; cursor: pointer; transition: background .15s; }
+.qa-chip:hover { background: rgba(255,255,255,.05); }
+.impact-box { border: 1px solid var(--b); background: rgba(0,0,0,.25); padding: 10px; border-radius: 6px; }
+.impact-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,.06); font-size: .68rem; }
+.impact-row:last-child { border-bottom: none; }
+.impact-row span { color: var(--t3); }
+.impact-row b { font-size: .7rem; }
+.copy-btn { cursor: pointer; border-radius: 4px; align-self: flex-start; }
+.copy-btn:hover { color: var(--green); border-color: var(--green); }
+/* ماركداون داخل فقاعة المساعد */
+.msg-body.md p { margin: 0 0 8px; font-size: .8rem; line-height: 1.9; }
+.msg-body.md p:last-child { margin-bottom: 0; }
+.msg-body.md ul, .msg-body.md ol { margin: 6px 0; padding-inline-start: 20px; font-size: .78rem; line-height: 1.9; }
+.msg-body.md li { margin: 3px 0; }
+.msg-body.md h1, .msg-body.md h2, .msg-body.md h3 { font-size: .9rem; margin: 10px 0 6px; color: var(--t1); }
+.msg-body.md strong { color: var(--t1); }
+.msg-body.md code { font-family: 'Share Tech Mono', monospace; background: rgba(0,230,118,.08); color: var(--green); padding: 1px 5px; font-size: .72rem; border-radius: 3px; }
+.msg-body.md pre { background: rgba(0,0,0,.4); border: 1px solid var(--b); padding: 8px 10px; border-radius: 6px; overflow-x: auto; font-size: .68rem; line-height: 1.6; }
+.msg-body.md pre code { background: none; padding: 0; color: var(--t2); }
+.msg-body.md table { border-collapse: collapse; width: 100%; font-size: .74rem; margin: 8px 0; }
+.msg-body.md th, .msg-body.md td { border: 1px solid var(--b); padding: 5px 8px; text-align: start; }
+.msg-body.md th { background: rgba(255,255,255,.04); color: var(--t2); font-weight: 600; }
+.msg-body.md blockquote { border-right: 2px solid var(--green); margin: 8px 0; padding: 2px 12px; color: var(--t3); }
+.msg-body.md a { color: var(--cyan); text-decoration: none; }
+.msg-body.md a:hover { text-decoration: underline; }
+@media (max-width: 900px) { .agent-grid { grid-template-columns: 1fr; } }
 "###

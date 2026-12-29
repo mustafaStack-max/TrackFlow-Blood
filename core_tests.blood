@@ -63,3 +63,10 @@ test "valid_email يتحقق من البريد" {
     assert !valid_email("no-at-sign")
     assert !valid_email("a@b")
 }
+
+test "json_escape keeps Arabic and escapes specials" {
+    let out: str = ""
+    json_escape(mut out, "قال «مرحبا» ثم \"اقتباس\" وشرطة \\ وسطر\n")
+    let expected: str = "قال «مرحبا» ثم \\\"اقتباس\\\" وشرطة \\\\ وسطر\\n"
+    assert out == expected
+}

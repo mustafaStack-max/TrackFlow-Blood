@@ -311,26 +311,41 @@ pub fn q_param_u64(q: str, key: str) -> u64 {
 
 /// ترميز نص للإدراج في JSON (بدون std.Json للنصوص الحرة).
 pub fn json_escape(mut out: str, s: str) {
-    for i in 0..s.len() {
+    // ASCII الخاص يُهرَّب، والباقي (عربي متعدد البايتات) يُنسخ كما هو —
+    // النسخ يكون على حدود رموز صالحة فقط.
+    let i: u64 = 0
+    let run_start: u64 = 0
+    while i < s.len() {
         let c: u8 = s.byte(i)
-        match c {
-            34 => out.push("\\\"")
-            92 => out.push("\\\\")
-            10 => out.push("\\n")
-            13 => out.push("\\r")
-            9 => out.push("\\t")
-            _ => {
-                if c < 32 {
-                    out.push("\\u")
-                    out.push(hex_digit((c >> 12) & 0x0F))
-                    out.push(hex_digit((c >> 8) & 0x0F))
+        if c >= 128 {
+            // جزء من رمز UTF-8 متعدد البايتات — يُنسخ مع المقطع
+            i += 1
+            continue
+        }
+        if c == 34 || c == 92 || c == 10 || c == 13 || c == 9 || c < 32 {
+            if i > run_start {
+                out.push(s[run_start..i])
+            }
+            match c {
+                34 => out.push("\\\"")
+                92 => out.push("\\\\")
+                10 => out.push("\\n")
+                13 => out.push("\\r")
+                9 => out.push("\\t")
+                _ => {
+                    out.push("\\u00")
                     out.push(hex_digit((c >> 4) & 0x0F))
                     out.push(hex_digit(c & 0x0F))
-                } else {
-                    std.text.push_u64(mut out, c.to_u64())
                 }
             }
+            i += 1
+            run_start = i
+        } else {
+            i += 1
         }
+    }
+    if run_start < s.len() {
+        out.push(s[run_start..s.len()])
     }
 }
 

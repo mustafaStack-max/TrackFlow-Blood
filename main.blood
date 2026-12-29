@@ -2,7 +2,7 @@ namespace trackflow
 
 /// نقطة الدخول: يفتح قاعدة البيانات ويشغّل خادم HTTP.
 pub fn main() -> u8 {
-    provide { std.sys.Host, crypto.Unaudited } {
+    provide { http.Client.Host, crypto.Unaudited } {
         let code: u8 = try {
             let db_path: str = std.sys.Env.var("TRACKFLOW_DB") ?? "data/trackflow.db"
             let _ = std.sys.Fs.make_dir_all("data")?
@@ -10,10 +10,27 @@ pub fn main() -> u8 {
                 init_db()?
                 let port: str = std.sys.Env.var("TRACKFLOW_PORT") ?? "8091"
                 let port_num: u64 = std.num.parse_u64(port) ?? 8091
+                // إعدادات الوكيل تُقرأ مرة عند الإقلاع (Env غير قابل للمشاركة بين العمال)
+                let gemini_base: str = std.sys.Env.var("GEMINI_BASE_URL") ?? "https://generativelanguage.googleapis.com/v1beta"
+                let gemini_model: str = std.sys.Env.var("GEMINI_MODEL") ?? "gemini-2.5-flash"
+                let gemini_key: str = std.sys.Env.var("GEMINI_API_KEY") ?? ""
+                let gemini_timeout_s: str = std.sys.Env.var("GEMINI_TIMEOUT") ?? "60"
+                let gemini_timeout_ms: u64 = (std.num.parse_u64(gemini_timeout_s) ?? 60) * 1000u64
+                provide { AgentCfg.Live(gemini_base, gemini_model, gemini_key, gemini_timeout_ms) } {
+                // عميل أحادي الطلبات (بدون تجمع مهام) — GEMINI_ALLOW_LOCAL=1 يسمح بمحاكاة محلية
+                let allow_local: str = std.sys.Env.var("GEMINI_ALLOW_LOCAL") ?? "0"
+                let fetch_cfg: http.ClientFetchConfig = if allow_local == "1" {
+                    http.ClientFetchConfig { allow_http: true, allow_private_ips: true, ..http.ClientFetchConfig.default() }
+                } else {
+                    http.ClientFetchConfig.default()
+                }
+                provide { http.ClientFetch(fetch_cfg) } {
                 provide { TrackApp } {
                     std.sys.Stdio.eprintln("TrackFlow (Blood) يعمل الآن — http://127.0.0.1:$port_num")
                     http.serve(port_num.to_u16())?
                     0u8
+                }
+                }
                 }
             }
         } catch {
