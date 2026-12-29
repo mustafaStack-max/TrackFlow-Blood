@@ -30,9 +30,13 @@ pub fn svg_flow_chart(points: std.Vec<FlowPoint>) -> str {
     let pad_r: f64 = 46.0
     let pad_b: f64 = 26.0
     let n: u64 = points.len()
-    let s: str = "<svg class=\"chart\" viewBox=\"0 0 $(f2(w)) $(f2(h))\" width=\"100%\" style=\"direction:ltr\">"
+    let wv: str = f2(w)
+    let hv: str = f2(h)
+    let s: str = "<svg class=\"chart\" viewBox=\"0 0 $wv $hv\" width=\"100%\" style=\"direction:ltr\">"
     let _ = s
-    let out: str = "<svg class=\"chart\" viewBox=\"0 0 $(f2(w)) $(f2(h))\" width=\"100%\" style=\"direction:ltr\">"
+    let wv: str = f2(w)
+    let hv: str = f2(h)
+    let out: str = "<svg class=\"chart\" viewBox=\"0 0 $wv $hv\" width=\"100%\" style=\"direction:ltr\">"
     if n == 0 {
         out.push("<text x=\"430\" y=\"120\" fill=\"#5c7269\" text-anchor=\"middle\" font-size=\"13\">لا بيانات</text></svg>")
         return out
@@ -116,7 +120,8 @@ pub fn svg_donut(segs: std.Vec<DonutSeg>) -> str {
     let size: f64 = 220.0
     let c: f64 = size / 2.0
     let r: f64 = 78.0
-    let out: str = "<svg class=\"chart\" viewBox=\"0 0 $(f2(size)) $(f2(size))\" width=\"220\" style=\"direction:ltr\">"
+    let szv: str = f2(size)
+    let out: str = "<svg class=\"chart\" viewBox=\"0 0 $szv $szv\" width=\"220\" style=\"direction:ltr\">"
     let total: i64 = 0
     for i in 0..segs.len() {
         let s: DonutSeg = segs.get(i) ?? DonutSeg { label: "", cents: 0, color: "" }
@@ -173,7 +178,8 @@ pub fn svg_ranked_bars(items: std.Vec<BarItem>) -> str {
     let row_h: f64 = 34.0
     let h: f64 = items.len().to_f64() * row_h + 8.0
     let w: f64 = 640.0
-    let out: str = "<svg class=\"chart\" viewBox=\"0 0 $w $(f2(h))\" width=\"100%\" style=\"direction:rtl\">"
+    let hv: str = f2(h)
+    let out: str = "<svg class=\"chart\" viewBox=\"0 0 $w $hv\" width=\"100%\" style=\"direction:rtl\">"
     let _ = h
     let max_v: i64 = 1
     for i in 0..items.len() {
@@ -223,7 +229,9 @@ pub fn svg_heatmap(cells: std.Vec<(str, i64)>) -> str {
             max_v = c.1
         }
     }
-    let out: str = "<svg class=\"chart\" viewBox=\"0 0 $(f2(w)) $(f2(h))\" width=\"100%\" style=\"direction:ltr\">"
+    let wv: str = f2(w)
+    let hv: str = f2(h)
+    let out: str = "<svg class=\"chart\" viewBox=\"0 0 $wv $hv\" width=\"100%\" style=\"direction:ltr\">"
     for i in 0..total_days {
         let c: (str, i64) = cells.get(i) ?? ("", 0)
         let col: u64 = i / 7

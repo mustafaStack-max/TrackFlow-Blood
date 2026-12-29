@@ -312,6 +312,25 @@ fn dispatch(req: http.Request, ctx: Ctx) -> http.Response
             }
             handle_notification_read(req, ctx)?
         }
+        43u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            let csrf: str = csrf_of(ctx)
+            page_analytics(q, ctx, csrf)?
+        }
+        52u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_export(req, ctx)?
+        }
+        53u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_import(req, ctx)?
+        }
         62u32 => http.Response.text(200, APP_CSS.clone()).with_content_type("text/css; charset=utf-8")
         63u32 => http.Response.text(200, APP_JS.clone()).with_content_type("application/javascript; charset=utf-8")
         _ => not_found(ctx),
@@ -386,6 +405,9 @@ pub layer TrackApp: http.App
         b.add_endpoint(http.get_route("/notifications"), 45u32)?
         b.add_endpoint(http.post_route("/notifications/read-all"), 46u32)?
         b.add_endpoint(http.post_route("/notifications/{id}/read"), 47u32)?
+        b.add_endpoint(http.get_route("/analytics"), 43u32)?
+        b.add_endpoint(http.get_route("/data/export"), 52u32)?
+        b.add_endpoint(http.post_route("/data/import"), 53u32)?
         b.add_endpoint(http.get_route("/assets/app.css"), 62u32)?
         b.add_endpoint(http.get_route("/assets/app.js"), 63u32)?
     }

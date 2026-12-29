@@ -1,0 +1,227 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// التحليلات: مقارنة الفترات، اتجاهات، الثروة، تحليل التغير، التركيز، ورؤى — مثل AnalyticsController.
+// Analytics: period comparison, trends, wealth, change analysis, concentration, insights.
+// ─────────────────────────────────────────────────────────────────────────────
+
+pub struct RangeWindow {
+    pub start: str,
+    pub end: str,
+    pub prev_start: str,
+    pub prev_end: str,
+    pub label: str,
+}
+
+/// حلّال النطاقات الزمنية (DateRangeResolver من الأصل).
+pub fn resolve_range(q: str) -> RangeWindow needs { std.sys.Clock } {
+    let r: str = q_param(q, "range")
+    let today: std.time.Date = now_local().date
+    let end: str = std.time.format_date(today)
+    if r == "lastMonth" {
+        let parts: std.Vec<str> = end.split("-")
+        let y: i32 = (std.num.parse_i64(parts.get(0) ?? "2026") ?? 2026).to_i32()
+        let m: u32 = (std.num.parse_u64(parts.get(1) ?? "1") ?? 1).to_u32()
+        let (py, pm): (i32, u32) = if m == 1 { (y - 1, 12u32) } else { (y, m - 1) }
+        let pdim: u32 = std.time.days_in_month(py, std.time.Month.check(pm.to_u8()) ?? std.time.Month(1)).to_u32()
+        let pm2: str = p2(pm)
+        let pdim2: str = p2(pdim)
+        RangeWindow { start: "${py}-$pm2-01", end: "${py}-$pm2-$pdim2", prev_start: "", prev_end: "", label: "الشهر الماضي" }
+    } else if r == "30d" {
+        RangeWindow { start: std.time.format_date(std.time.add_days(today, -29)), end, prev_start: std.time.format_date(std.time.add_days(today, -59)), prev_end: std.time.format_date(std.time.add_days(today, -30)), label: "آخر 30 يوماً" }
+    } else if r == "90d" {
+        RangeWindow { start: std.time.format_date(std.time.add_days(today, -89)), end, prev_start: std.time.format_date(std.time.add_days(today, -179)), prev_end: std.time.format_date(std.time.add_days(today, -90)), label: "آخر 90 يوماً" }
+    } else if r == "6m" {
+        RangeWindow { start: std.time.format_date(std.time.add_days(today, -182)), end, prev_start: std.time.format_date(std.time.add_days(today, -364)), prev_end: std.time.format_date(std.time.add_days(today, -183)), label: "آخر 6 أشهر" }
+    } else if r == "ytd" {
+        let yv: i32 = now_year()
+        let y: str = "$yv"
+        let pyv: i32 = now_year() - 1
+        RangeWindow { start: "$y-01-01", end, prev_start: "${pyv}-01-01", prev_end: "${pyv}-12-31", label: "من بداية السنة" }
+    } else if r == "365d" {
+        RangeWindow { start: std.time.format_date(std.time.add_days(today, -364)), end, prev_start: std.time.format_date(std.time.add_days(today, -729)), prev_end: std.time.format_date(std.time.add_days(today, -365)), label: "آخر سنة" }
+    } else {
+        // الشهر الحالي (افتراضي)
+        let y2: i32 = now_year()
+        let m2: str = p2(now_month())
+        let dim: u32 = std.time.days_in_month(y2, std.time.Month.check(now_month().to_u8()) ?? std.time.Month(1)).to_u32()
+        let (py, pm): (i32, u32) = if now_month() == 1 { (y2 - 1, 12u32) } else { (y2, now_month() - 1) }
+        let pdim: u32 = std.time.days_in_month(py, std.time.Month.check(pm.to_u8()) ?? std.time.Month(1)).to_u32()
+        let pm3: str = p2(pm)
+        let dim_s: str = p2(dim)
+        let pdim_s: str = p2(pdim)
+        RangeWindow { start: "${y2}-$m2-01", end: "${y2}-$m2-$dim_s", prev_start: "${py}-$pm3-01", prev_end: "${py}-$pm3-$pdim_s", label: "هذا الشهر" }
+    }
+}
+
+pub fn page_analytics(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let win: RangeWindow = resolve_range(q)
+    let stats: NavStats = nav_stats(user.id)?
+    let (flash, flash_type): (str, str) = flash_of(ctx)
+    let content: str = build_analytics_page(user.id, win)?
+    let page: str = app_shell("/analytics", "التحليلات", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)
+    html_response(200, page)
+}
+
+fn range_sum(user_id: i64, tx_type: str, start: str, end: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql.scalar<i64>("SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE user_id = ? AND type = ? AND deleted_at IS NULL AND transaction_date >= ? AND transaction_date <= ?", [sql.int(user_id), sql.text(tx_type), sql.text(start), sql.text(end)])?
+}
+
+fn range_count(user_id: i64, start: str, end: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql.scalar<i64>("SELECT COUNT(*) FROM transactions WHERE user_id = ? AND deleted_at IS NULL AND transaction_date >= ? AND transaction_date <= ?", [sql.int(user_id), sql.text(start), sql.text(end)])?
+}
+
+/// خط الثروة: صافي (أرصدة + مجموع المعاملات المستقبلية معكوساً) — مثل WealthChart المعكوس.
+fn wealth_series(user_id: i64, start: str, end: str) -> std.Vec<FlowPoint> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let current_balance: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(balance_cents), 0) FROM accounts WHERE user_id = ? AND deleted_at IS NULL", [sql.int(user_id)])?
+    let points: std.Vec<FlowPoint> = std.Vec.new()
+    // نحسب الرصيد لكل يوم بالرجوع من اليوم الأخير: رصيد اليوم المعطى = الرصيد الحالي - (مجموع حركات ما بعد ذلك اليوم)
+    let today: std.time.Date = now_local().date
+    let start_d: std.time.Date = std.time.parse_date(start) ?? today
+    let days: i64 = std.time.days_from_civil(today) - std.time.days_from_civil(start_d)
+    let steps: i64 = if days > 60 { days / 14 } else { 1 }
+    let i: i64 = days
+    let guard: i64 = 0
+    while i >= 0 && guard < 40 {
+        guard += 1
+        let d: std.time.Date = std.time.add_days(today, -i)
+        let ds: str = std.time.format_date(d)
+        let after: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(CASE type WHEN 'income' THEN amount_cents ELSE -amount_cents END), 0) FROM transactions WHERE user_id = ? AND deleted_at IS NULL AND transaction_date > ?", [sql.int(user_id), sql.text(ds)])?
+        let bal: i64 = current_balance - after
+        points.push(FlowPoint { label: ds[5..10].clone(), income_cents: bal, expense_cents: bal })
+        i -= steps
+    }
+    points
+}
+
+@derive(sql.Row)
+struct CatChangeRow {
+    label: str,
+    color: str,
+    cur: i64,
+    prev: i64,
+}
+
+fn build_analytics_page(user_id: i64, win: RangeWindow) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let cur_inc: i64 = range_sum(user_id, "income", win.start, win.end)?
+    let cur_exp: i64 = range_sum(user_id, "expense", win.start, win.end)?
+    let prev_inc: i64 = range_sum(user_id, "income", win.prev_start, win.prev_end)?
+    let prev_exp: i64 = range_sum(user_id, "expense", win.prev_start, win.prev_end)?
+    let cur_n: i64 = range_count(user_id, win.start, win.end)?
+    let prev_n: i64 = range_count(user_id, win.prev_start, win.prev_end)?
+    let net: i64 = cur_inc - cur_exp
+    let savings_rate: i64 = if cur_inc > 0 { net * 100 / cur_inc } else { 0 }
+    let days_span: i64 = if win.end >= win.start { days_between(win.start, win.end) + 1 } else { 1 }
+    let avg_daily: i64 = cur_exp / days_span
+    let (inc_d, exp_d, net_d, n_d): (str, str, str, str) = delta_label(cur_inc, prev_inc)
+    let _ = net_d
+    let _ = n_d
+    let net_cls: str = if net >= 0 { "amount pos" } else { "amount neg" }
+    let win_lbl: str = win.label
+    let s: str = page_head("التحليلات", "حلل أنماطك المالية — $win_lbl", "")
+    // أزرار النطاقات
+    let ranges: std.Vec<(str, str)> = [("month", "هذا الشهر"), ("lastMonth", "الشهر الماضي"), ("30d", "30 يوماً"), ("90d", "90 يوماً"), ("6m", "6 أشهر"), ("ytd", "هذه السنة"), ("365d", "سنة")]
+    let s2: str = s
+    let _ = s2
+    let nav: str = ""
+    for i in 0..ranges.len() {
+        let (key, lbl): (str, str) = ranges.get(i) ?? ("", "")
+        let cls: str = if win.label == lbl { "btn btn-primary btn-sm" } else { "btn btn-sm" }
+        nav.push("<a class=\"$cls\" href=\"/analytics?range=$key\">$lbl</a>\n")
+    }
+    s.push("<div style=\"display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px\">$nav</div>\n")
+    // بطاقات المؤشرات مع المقارنة
+    let cur_inc_txt: str = fmt_mad(cur_inc)
+    let cur_exp_txt: str = fmt_mad(cur_exp)
+    let net_txt: str = fmt_mad(net)
+    let cur_n_txt: str = "$cur_n"
+    let sr_txt: str = fmt_pct(savings_rate.to_f64())
+    let ad_txt: str = fmt_mad(avg_daily)
+    s.push("<div class=\"grid g3\" style=\"margin-bottom:16px\">\n<div class=\"card\"><div class=\"kpi-lbl\">المداخيل</div><div class=\"kpi-val amount pos priv\">$cur_inc_txt</div><div class=\"kpi-delta\">$inc_d</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">المصاريف</div><div class=\"kpi-val amount neg priv\">$cur_exp_txt</div><div class=\"kpi-delta\">$exp_d</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">الصافي</div><div class=\"kpi-val $net_cls priv\">$net_txt</div><div class=\"kpi-lbl\">معدل الادخار: $sr_txt</div></div>\n</div>\n<div class=\"grid g3\" style=\"margin-bottom:16px\">\n<div class=\"card\"><div class=\"kpi-lbl\">عدد المعاملات</div><div class=\"kpi-val\">$cur_n_txt</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">متوسط الإنفاق اليومي</div><div class=\"kpi-val amount priv\">$ad_txt</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">الفترة</div><div class=\"kpi-val\" style=\"font-size:.95rem\">${win.start} ← ${win.end}</div></div>\n</div>\n")
+    // مخطط الثروة (صافي الأرصدة عبر الزمن — معكوس من الرصيد الحالي)
+    let wealth: std.Vec<FlowPoint> = wealth_series(user_id, win.start, win.end)?
+    let wealth_svg: str = svg_flow_chart(wealth)
+    let trend_ic: str = icon("trend")
+    s.push("<div class=\"card chart-card\" style=\"margin-bottom:16px\"><div class=\"card-h\"><div class=\"card-t\">$trend_ic مسار الثروة — $win_lbl</div></div>$wealth_svg</div>\n")
+    // تحليل التغير حسب التصنيف
+    let changes: std.Vec<CatChangeRow> = sql.query_as<CatChangeRow>(
+        "SELECT c.name AS label, c.color_hex AS color, COALESCE(SUM(CASE WHEN t.transaction_date >= ? AND t.transaction_date <= ? THEN t.amount_cents ELSE 0 END), 0) AS cur, COALESCE(SUM(CASE WHEN t.transaction_date >= ? AND t.transaction_date <= ? THEN t.amount_cents ELSE 0 END), 0) AS prev FROM transactions t JOIN categories c ON t.category_id = c.id WHERE t.user_id = ? AND t.type = 'expense' AND t.deleted_at IS NULL GROUP BY c.id HAVING cur > 0 OR prev > 0 ORDER BY cur DESC",
+        [sql.text(win.start), sql.text(win.end), sql.text(win.prev_start), sql.text(win.prev_end), sql.int(user_id)],
+    )?
+    let chart_ic: str = icon("chart")
+    s.push("<div class=\"card\" style=\"margin-bottom:16px\"><div class=\"card-h\"><div class=\"card-t\">$chart_ic تحليل التغير حسب التصنيف</div></div><div style=\"overflow-x:auto\"><table class=\"tbl\"><thead><tr><th>التصنيف</th><th>الفترة الحالية</th><th>السابقة</th><th>التغير</th></tr></thead><tbody>\n")
+    let top3_total: i64 = 0
+    let grand_total: i64 = 0
+    for i in 0..changes.len() {
+        let c: CatChangeRow = changes.get(i) ?? CatChangeRow { label: "", color: "", cur: 0, prev: 0 }
+        grand_total += c.cur
+        if i < 3 {
+            top3_total += c.cur
+        }
+        let diff: i64 = c.cur - c.prev
+        let diff_pos: str = fmt_mad(diff)
+        let diff_neg: str = fmt_mad(0 - diff)
+        let (diff_txt, diff_cls): (str, str) = if diff > 0 { ("▲ $diff_pos", "down") } else if diff < 0 { ("▼ $diff_neg", "up") } else { ("—", "flat") }
+        let cur_txt: str = fmt_mad(c.cur)
+        let prev_txt: str = fmt_mad(c.prev)
+        s.push("<tr><td><span class=\"cat-dot\" style=\"background:${c.color}\"></span> ${esc(c.label)}</td><td class=\"amount priv\">$cur_txt</td><td class=\"amount priv\" style=\"color:var(--t3)\">$prev_txt</td><td class=\"$diff_cls mono\">$diff_txt</td></tr>\n")
+    }
+    s.push("</tbody></table></div></div>\n")
+    // التركيز + الرؤى
+    let concentration_pct: i64 = if grand_total > 0 { top3_total * 100 / grand_total } else { 0 }
+    let conc_txt: str = fmt_pct(concentration_pct.to_f64())
+    let lightning_ic: str = icon("lightning")
+    let insights: std.Vec<str> = analytics_insights(cur_inc, cur_exp, net, savings_rate, concentration_pct)
+    s.push("<div class=\"grid g2\">\n<div class=\"card\"><div class=\"card-h\"><div class=\"card-t\">$chart_ic تركيز الإنفاق</div></div>\n<div class=\"kpi-val\">$conc_txt</div>\n<div class=\"kpi-lbl\">حصة أعلى 3 تصنيفات من إجمالي مصروف الفترة</div>\n<div class=\"pbar\" style=\"margin-top:12px\"><i style=\"width:$conc_txt\"></i></div>\n</div>\n<div class=\"card\"><div class=\"card-h\"><div class=\"card-t\">$lightning_ic رؤى</div></div>\n")
+    for i in 0..insights.len() {
+        let ins: str = insights.get(i) ?? ""
+        s.push("<div style=\"padding:8px 0;border-bottom:1px solid var(--b);color:var(--t2);font-size:.88rem\">$ins</div>\n")
+    }
+    if insights.len() == 0 {
+        let emp: str = empty_state("💡", "لا رؤى لهذه الفترة بعد — سجّل معاملات أكثر")
+        s.push("$emp")
+    }
+    s.push("</div>\n</div>\n")
+    s
+}
+
+fn delta_label(cur: i64, prev: i64) -> (str, str, str, str) {
+    if prev == 0 {
+        return ("جديدة", "جديدة", "", "")
+    }
+    let pct: i64 = (cur - prev) * 100 / prev
+    if pct > 0 {
+        ("▲ $pct%", "▲ $pct%", "", "")
+    } else if pct < 0 {
+        let npct: i64 = 0 - pct
+        ("▼ $npct%", "▼ $npct%", "", "")
+    } else {
+        ("— ثابت", "—", "", "")
+    }
+}
+
+fn analytics_insights(income: i64, expense: i64, net: i64, savings_rate: i64, concentration: i64) -> std.Vec<str> {
+    let out: std.Vec<str> = std.Vec.new()
+    if expense > 0 && income == 0 {
+        out.push("⚠️ لا مداخيل مسجلة في هذه الفترة — أدخل مصادر دخلك لصورة أوضح.")
+    }
+    if net < 0 {
+        out.push("🔴 صافي سالب: تنفق أكثر مما تكتسب في هذه الفترة.")
+    } else if savings_rate >= 20 {
+        let sr_txt: str = fmt_pct(savings_rate.to_f64())
+        out.push("🟢 معدل ادخار ممتاز ($sr_txt) — واصل على هذا المسار.")
+    } else if savings_rate < 10 && income > 0 {
+        let sr_txt: str = fmt_pct(savings_rate.to_f64())
+        out.push("🟠 معدل الادخار منخفض ($sr_txt) — جرب تقليص أكبر بنود الإنفاق.")
+    }
+    if concentration >= 70 {
+        out.push("🟠 إنفاقك مركز جداً: أعلى 3 تصنيفات تشكل معظم مصروفك — نوّع مصاريفك.")
+    }
+    if income > 0 && net > 0 {
+        out.push("✅ وضعك الصافي إيجابي: تُدخر جزء من مداخيلك كل شهر.")
+    }
+    out
+}

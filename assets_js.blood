@@ -224,7 +224,7 @@ pub const APP_JS: str = r###"(function () {
     fr.onload = function () {
       fetch("/data/import", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() }, body: fr.result })
         .then(function (r) { return r.json(); })
-        .then(function (d) { alert(d.ok ? "تم استيراد النسخة الاحتياطية بنجاح" : "فشل الاستيراد: " + (d.error || "")); if (d.ok) { location.reload(); } });
+        .then(function (d) { alert(d.ok ? "تم استيراد البيانات بنجاح!" : "فشل استيراد البيانات: " + (d.error || "")); if (d.ok) { location.reload(); } });
     };
     fr.readAsText(f);
   });
