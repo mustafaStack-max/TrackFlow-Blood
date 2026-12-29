@@ -132,7 +132,7 @@ pub fn today_iso() -> str needs { std.sys.Clock } {
 pub fn now_stamp() -> str needs { std.sys.Clock } {
     let d: std.time.Date = now_local().date
     let t: std.time.TimeOfDay = now_local().time
-    let year: str = "$d.year"
+    let year: str = "${d.year}"
     let mon: str = p2(d.month.to_u32())
     let day: str = p2(d.day.to_u32())
     let hour: str = p2(t.hour.to_u32())

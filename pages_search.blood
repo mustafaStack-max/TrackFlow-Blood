@@ -1,0 +1,98 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// البحث الشامل Ctrl+K: معاملات/حسابات/تصنيفات/أهداف بحدود 5/3/3/3 — مثل GlobalSearchController.
+// Global search Ctrl+K: transactions/accounts/categories/goals capped 5/3/3/3.
+// ─────────────────────────────────────────────────────────────────────────────
+
+@derive(sql.Row)
+struct SearchTx {
+    id: i64,
+    uuid: str,
+    description: str,
+    type: str,
+    amount_cents: i64,
+    d: str,
+}
+
+@derive(sql.Row)
+struct SearchName {
+    id: i64,
+    name: str,
+}
+
+pub fn handle_global_search(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db } fails { sql.Error } {
+    let .Some(user) = ctx.user else {
+        return json_response(401, "{\"error\":\"unauthorized\"}")
+    }
+    let q: str = std.bytes.to_str(req.query()) ?? ""
+    let term: str = q_param(q, "q").trim()
+    if term.len() < 2 {
+        return json_response(200, "{\"results\":[]}")
+    }
+    let like: str = "%$term%"
+    let body: str = "{\"results\":["
+    let first: std.Set<str> = std.Set.new()
+    // معاملات (5): الوصف أو الملاحظات
+    let txs: std.Vec<SearchTx> = sql.query_as<SearchTx>(
+        "SELECT id, uuid, COALESCE(description, '') AS description, type, amount_cents, transaction_date AS d FROM transactions WHERE user_id = ? AND deleted_at IS NULL AND (description LIKE ? OR notes LIKE ?) ORDER BY transaction_date DESC LIMIT 5",
+        [sql.int(user.id), sql.text(like), sql.text(like)],
+    )?
+    for i in 0..txs.len() {
+        let r: SearchTx = txs.get(i) ?? SearchTx { id: 0, uuid: "", description: "", type: "expense", amount_cents: 0, d: "" }
+        if !first.is_empty() {
+            body.push(",")
+        }
+        first.insert("tx")
+        let desc: str = if r.description.len() > 0 { esc(r.description) } else { "معاملة" }
+        let amount: str = fmt_mad(r.amount_cents)
+        let rdate: str = r.d
+        let sub: str = "$rdate · $amount د.م."
+        let url: str = "/transactions?q=${esc(r.description)}"
+        body.push("{\"kind\":\"معاملة\",\"title\":\"$desc\",\"subtitle\":\"$sub\",\"url\":\"$url\"}")
+    }
+    // حسابات (3)
+    let accs: std.Vec<SearchName> = sql.query_as<SearchName>(
+        "SELECT id, name FROM accounts WHERE user_id = ? AND deleted_at IS NULL AND name LIKE ? LIMIT 3",
+        [sql.int(user.id), sql.text(like)],
+    )?
+    for i in 0..accs.len() {
+        let r: SearchName = accs.get(i) ?? SearchName { id: 0, name: "" }
+        if !first.is_empty() {
+            body.push(",")
+        }
+        first.insert("acc")
+        let nm: str = esc(r.name)
+        body.push("{\"kind\":\"حساب\",\"title\":\"$nm\",\"subtitle\":\"\",\"url\":\"/accounts\"}")
+    }
+    // تصنيفات (3): نظامية + شخصية
+    let cats: std.Vec<SearchName> = sql.query_as<SearchName>(
+        "SELECT id, name FROM categories WHERE (is_system = 1 OR user_id = ?) AND deleted_at IS NULL AND name LIKE ? LIMIT 3",
+        [sql.int(user.id), sql.text(like)],
+    )?
+    for i in 0..cats.len() {
+        let r: SearchName = cats.get(i) ?? SearchName { id: 0, name: "" }
+        if !first.is_empty() {
+            body.push(",")
+        }
+        first.insert("cat")
+        let nm: str = esc(r.name)
+        body.push("{\"kind\":\"تصنيف\",\"title\":\"$nm\",\"subtitle\":\"\",\"url\":\"/categories\"}")
+    }
+    // أهداف (3)
+    let goals: std.Vec<SearchName> = sql.query_as<SearchName>(
+        "SELECT id, name FROM financial_goals WHERE user_id = ? AND deleted_at IS NULL AND name LIKE ? LIMIT 3",
+        [sql.int(user.id), sql.text(like)],
+    )?
+    for i in 0..goals.len() {
+        let r: SearchName = goals.get(i) ?? SearchName { id: 0, name: "" }
+        if !first.is_empty() {
+            body.push(",")
+        }
+        first.insert("goal")
+        let nm: str = esc(r.name)
+        body.push("{\"kind\":\"هدف\",\"title\":\"$nm\",\"subtitle\":\"\",\"url\":\"/goals\"}")
+    }
+    body.push("]}")
+    json_response(200, body)
+}

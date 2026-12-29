@@ -217,7 +217,7 @@ fn build_budgets_page(rows: std.Vec<BudgetRow>, cats: std.Vec<CategoryRow>, user
                 projection
             }
             let ro_pill: str = if r.rollover_enabled == 1 { "<span class=\"pill cyan\">ترحيل</span>" } else { "" }
-            let rid: str = "$(r.id)"
+            let rid: str = "${r.id}"
             let edit_btn: str = "<button class=\"icon-btn\" data-open=\"budEdit$rid\" title=\"تعديل\">$gear_ic</button>"
             let modal: str = budget_edit_modal(r, cats, csrf)
             s.push("<div class=\"card\">\n<div class=\"card-h\"><div class=\"card-t\">${esc(r.category_name)} $ro_pill</div>$edit_btn</div>\n<div style=\"display:flex;gap:10px;align-items:baseline;flex-wrap:wrap\"><span class=\"kpi-val amount priv\">$spent_txt2</span><span class=\"kpi-lbl\">من <span class=\"priv\">$allowance_txt</span> · $period_lbl</span>$status_pill</div>\n<div class=\"$bar_cls\" style=\"margin:12px 0\"><i style=\"width:$pct_txt\"></i></div>\n<div class=\"kpi-lbl\">المتبقي: <span class=\"amount priv\">$remaining_txt</span> · $pct_txt من السقف · متبقٍ ${win.days_left} يوم</div>\n$overrun\n<form method=\"POST\" action=\"/budgets/${r.uuid}/delete\" data-confirm=\"حذف الميزانية؟\" style=\"margin-top:10px\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-danger btn-sm\" type=\"submit\">حذف</button></form>\n</div>\n$modal\n")
@@ -234,7 +234,7 @@ fn prev_month(ym: str) -> str {
     let y: i32 = (std.num.parse_i64(parts.get(0) ?? "2026") ?? 2026).to_i32()
     let m: u32 = (std.num.parse_u64(parts.get(1) ?? "1") ?? 1).to_u32()
     if m == 1 {
-        "$(y - 1)-12"
+        "${y - 1}-12"
     } else {
         let pm2: str = p2(m - 1)
         "$y-$pm2"
@@ -246,7 +246,7 @@ fn next_month(ym: str) -> str {
     let y: i32 = (std.num.parse_i64(parts.get(0) ?? "2026") ?? 2026).to_i32()
     let m: u32 = (std.num.parse_u64(parts.get(1) ?? "1") ?? 1).to_u32()
     if m == 12 {
-        "$(y + 1)-01"
+        "${y + 1}-01"
     } else {
         let nm2: str = p2(m + 1)
         "$y-$nm2"
@@ -255,7 +255,7 @@ fn next_month(ym: str) -> str {
 
 fn budget_fields(b: Option<BudgetRow>, cats: std.Vec<CategoryRow>) -> str {
     let (amount, period, warn, crit): (str, str, str, str) = match b {
-        .Some(r) => (fmt_mad(r.amount_cents), r.period.clone(), "$(r.warn_pct)", "$(r.critical_pct)")
+        .Some(r) => (fmt_mad(r.amount_cents), r.period.clone(), "${r.warn_pct}", "${r.critical_pct}")
         .None => ("", "monthly", "80", "100")
     }
     let cat_sel: str = "<option value=\"\">شاملة (كل التصنيفات)</option>"
@@ -270,7 +270,7 @@ fn budget_fields(b: Option<BudgetRow>, cats: std.Vec<CategoryRow>) -> str {
                             id: 0, name: "", icon: "", color_hex: "", is_system: 0, usage_90d: 0, last_used: "",
                         }
                         let mark: str = if c.id == cid { " selected" } else { "" }
-                        cat_opts.push("<option value=\"$(c.id)\"$mark>${esc(c.name)}</option>")
+                        cat_opts.push("<option value=\"${c.id}\"$mark>${esc(c.name)}</option>")
                     }
                 }
                 .None => {
@@ -278,7 +278,7 @@ fn budget_fields(b: Option<BudgetRow>, cats: std.Vec<CategoryRow>) -> str {
                         let c: CategoryRow = cats.get(i) ?? CategoryRow {
                             id: 0, name: "", icon: "", color_hex: "", is_system: 0, usage_90d: 0, last_used: "",
                         }
-                        cat_opts.push("<option value=\"$(c.id)\">${esc(c.name)}</option>")
+                        cat_opts.push("<option value=\"${c.id}\">${esc(c.name)}</option>")
                     }
                 }
             }
@@ -288,7 +288,7 @@ fn budget_fields(b: Option<BudgetRow>, cats: std.Vec<CategoryRow>) -> str {
                 let c: CategoryRow = cats.get(i) ?? CategoryRow {
                     id: 0, name: "", icon: "", color_hex: "", is_system: 0, usage_90d: 0, last_used: "",
                 }
-                cat_opts.push("<option value=\"$(c.id)\">${esc(c.name)}</option>")
+                cat_opts.push("<option value=\"${c.id}\">${esc(c.name)}</option>")
             }
         }
     }
@@ -309,7 +309,7 @@ fn budget_form_modal(modal_id: str, title: str, action: str, existing: Option<Bu
 }
 
 fn budget_edit_modal(r: BudgetRow, cats: std.Vec<CategoryRow>, csrf: str) -> str {
-    let mid: str = "budEdit$(r.id)"
+    let mid: str = "budEdit${r.id}"
     let action: str = "/budgets/${r.uuid}/update"
     budget_form_modal(mid, "تعديل الميزانية", action, .Some(r.clone()), cats, csrf)
 }
@@ -457,7 +457,8 @@ pub fn handle_budget_suggest(req: http.Request, ctx: Ctx) -> http.Response needs
     }
     let q: str = std.bytes.to_str(req.query()) ?? ""
     let cat_raw: str = q_param(q, "category_id")
-    let y2: str = "$(now_year())"
+    let yv0: i32 = now_year()
+    let y2: str = "$yv0"
     let m2: str = p2(now_month())
     let three_months_ago: str = "$y2-$m2-01"
     // تقريب: نقبل تاريخ بداية مبسطاً (3 أشهر سابقة عبر 90 يوماً)
@@ -510,7 +511,7 @@ pub fn check_budget_alerts_impl(user_id: i64, category_id: Option<i64>) needs { 
             continue
         }
         // إلغاء التكرار: alerted_period + alerted_level في نفس الجدول
-        let period_key: str = "$(b.period)@$(win.start)"
+        let period_key: str = "${b.period}@${win.start}"
         let (old_period, old_level): (str, str) = budget_alert_state(b.id)?
         if old_period == period_key {
             if old_level == "critical" {

@@ -67,7 +67,7 @@ fn build_categories_page(rows: std.Vec<CategoryRow>, user_id: i64, csrf: str) ->
             let usage_lbl: str = if r.usage_90d > 0 { "${r.usage_90d} عملية · آخر 90 يوم" } else { "لا استخدام حديث" }
             let edit_btn: str = if r.is_system == 0 {
                 let gear_ic: str = icon("gear")
-                "<button class=\"icon-btn\" data-open=\"catEdit$(r.id)\" title=\"تعديل\">$gear_ic</button>"
+                "<button class=\"icon-btn\" data-open=\"catEdit${r.id}\" title=\"تعديل\">$gear_ic</button>"
             } else {
                 ""
             }
@@ -114,7 +114,7 @@ fn category_create_modal() -> str {
 
 fn category_edit_modal(move r: CategoryRow, csrf: str) -> str {
     let fields: str = category_fields(.Some(r.clone()))
-    "<div class=\"overlay\" id=\"catEdit$(r.id)\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>تعديل التصنيف</h3><button class=\"x-btn\" onclick=\"tfClose('catEdit$(r.id)')\">✕</button></div>\n<form method=\"POST\" action=\"/categories/${r.id}/update\">$fields<input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">حفظ</button></form></div></div>"
+    "<div class=\"overlay\" id=\"catEdit${r.id}\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>تعديل التصنيف</h3><button class=\"x-btn\" onclick=\"tfClose('catEdit${r.id}')\">✕</button></div>\n<form method=\"POST\" action=\"/categories/${r.id}/update\">$fields<input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">حفظ</button></form></div></div>"
 }
 
 pub fn handle_category_store(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {

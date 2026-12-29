@@ -282,6 +282,36 @@ fn dispatch(req: http.Request, ctx: Ctx) -> http.Response
             let n: i64 = generate_occurrences(today_iso())?
             back_with_ok(ctx, "/recurring", "محرك التوليد: $n معاملة مُنشأة")?
         }
+        7u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_drilldown(req, ctx)?
+        }
+        44u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_global_search(req, ctx)?
+        }
+        45u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_notifications(req, ctx)?
+        }
+        46u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_notifications_read_all(req, ctx)?
+        }
+        47u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_notification_read(req, ctx)?
+        }
         62u32 => http.Response.text(200, APP_CSS.clone()).with_content_type("text/css; charset=utf-8")
         63u32 => http.Response.text(200, APP_JS.clone()).with_content_type("application/javascript; charset=utf-8")
         _ => not_found(ctx),
@@ -351,6 +381,11 @@ pub layer TrackApp: http.App
         b.add_endpoint(http.post_route("/recurring-occurrences/{id}/approve"), 41u32)?
         b.add_endpoint(http.post_route("/recurring-occurrences/{id}/skip"), 42u32)?
         b.add_endpoint(http.post_route("/recurring/generate"), 64u32)?
+        b.add_endpoint(http.get_route("/dashboard/transactions"), 7u32)?
+        b.add_endpoint(http.get_route("/search"), 44u32)?
+        b.add_endpoint(http.get_route("/notifications"), 45u32)?
+        b.add_endpoint(http.post_route("/notifications/read-all"), 46u32)?
+        b.add_endpoint(http.post_route("/notifications/{id}/read"), 47u32)?
         b.add_endpoint(http.get_route("/assets/app.css"), 62u32)?
         b.add_endpoint(http.get_route("/assets/app.js"), 63u32)?
     }

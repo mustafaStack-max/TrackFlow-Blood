@@ -127,7 +127,7 @@ fn build_transactions_page(rows: std.Vec<TxListRow>, cats: std.Vec<CategoryRow>,
         let c: CategoryRow = cats.get(i) ?? CategoryRow {
             id: 0, name: "", icon: "", color_hex: "", is_system: 0, usage_90d: 0, last_used: "",
         }
-        let cid: str = "$(c.id)"
+        let cid: str = "${c.id}"
         let c_name: str = esc(c.name)
         let mark: str = if cid == f_cat { " selected" } else { "" }
         cat_sel.push("<option value=\"$cid\"$mark>$c_name</option>")
@@ -137,8 +137,8 @@ fn build_transactions_page(rows: std.Vec<TxListRow>, cats: std.Vec<CategoryRow>,
         let a: AccountRow = accs.get(i) ?? AccountRow {
             id: 0, uuid: "", name: "", type: "cash", balance_cents: 0, currency: "MAD", color_hex: "", is_active: 1,
         }
-        let mark: str = if "$(a.id)" == f_acc { " selected" } else { "" }
-        acc_sel.push("<option value=\"$(a.id)\"$mark>${esc(a.name)}</option>")
+        let mark: str = if "${a.id}" == f_acc { " selected" } else { "" }
+        acc_sel.push("<option value=\"${a.id}\"$mark>${esc(a.name)}</option>")
     }
     let t_sel: str = "<option value=\"\">النوع</option><option value=\"expense\""
     if f_type == "expense" {
@@ -188,7 +188,7 @@ fn build_transactions_page(rows: std.Vec<TxListRow>, cats: std.Vec<CategoryRow>,
             let cat_name: str = esc(r.category_name)
             let acc_name: str = esc(r.account_name)
             let tx_date: str = r.transaction_date
-            let rid: str = "$(r.id)"
+            let rid: str = "${r.id}"
             s.push("<tr><td>$desc</td><td><span class=\"cat-dot\" style=\"background:$cat_color\"></span> $cat_name</td><td>$acc_name</td><td class=\"mono\" style=\"color:var(--t3)\">$pay_lbl</td><td class=\"mono\" style=\"color:var(--t3)\">$tx_date</td><td class=\"$amount_cls priv\">$amount_txt $type_pill</td><td style=\"white-space:nowrap\"><button class=\"icon-btn\" data-open=\"txEdit$rid\" title=\"تعديل\">$gear_ic</button></td></tr>\n")
             let modal: str = tx_edit_modal(r, cats, accs, csrf)?
             s.push(modal)
@@ -227,7 +227,7 @@ pub fn tx_form_modal(modal_id: str, title: str, action: str, existing: Option<Tx
                         id: 0, name: "", icon: "", color_hex: "", is_system: 0, usage_90d: 0, last_used: "",
                     }
                     let mark: str = if c.id == cid { " selected" } else { "" }
-                    cat_sel.push("<option value=\"$(c.id)\"$mark>${esc(c.name)}</option>")
+                    cat_sel.push("<option value=\"${c.id}\"$mark>${esc(c.name)}</option>")
                 }
             }
             .None => {
@@ -235,7 +235,7 @@ pub fn tx_form_modal(modal_id: str, title: str, action: str, existing: Option<Tx
                     let c: CategoryRow = cats.get(i) ?? CategoryRow {
                         id: 0, name: "", icon: "", color_hex: "", is_system: 0, usage_90d: 0, last_used: "",
                     }
-                    cat_sel.push("<option value=\"$(c.id)\">${esc(c.name)}</option>")
+                    cat_sel.push("<option value=\"${c.id}\">${esc(c.name)}</option>")
                 }
             }
         }
@@ -244,7 +244,7 @@ pub fn tx_form_modal(modal_id: str, title: str, action: str, existing: Option<Tx
                 let c: CategoryRow = cats.get(i) ?? CategoryRow {
                     id: 0, name: "", icon: "", color_hex: "", is_system: 0, usage_90d: 0, last_used: "",
                 }
-                cat_sel.push("<option value=\"$(c.id)\">${esc(c.name)}</option>")
+                cat_sel.push("<option value=\"${c.id}\">${esc(c.name)}</option>")
             }
         }
     }
@@ -256,7 +256,7 @@ pub fn tx_form_modal(modal_id: str, title: str, action: str, existing: Option<Tx
                     id: 0, uuid: "", name: "", type: "cash", balance_cents: 0, currency: "MAD", color_hex: "", is_active: 1,
                 }
                 let mark: str = if a.id == r.account_id { " selected" } else { "" }
-                acc_sel.push("<option value=\"$(a.id)\"$mark>${esc(a.name)}</option>")
+                acc_sel.push("<option value=\"${a.id}\"$mark>${esc(a.name)}</option>")
             }
         }
         .None => {
@@ -264,7 +264,7 @@ pub fn tx_form_modal(modal_id: str, title: str, action: str, existing: Option<Tx
                 let a: AccountRow = accs.get(i) ?? AccountRow {
                     id: 0, uuid: "", name: "", type: "cash", balance_cents: 0, currency: "MAD", color_hex: "", is_active: 1,
                 }
-                acc_sel.push("<option value=\"$(a.id)\">${esc(a.name)}</option>")
+                acc_sel.push("<option value=\"${a.id}\">${esc(a.name)}</option>")
             }
         }
     }
@@ -285,7 +285,7 @@ fn tx_edit_modal(r: TxListRow, cats: std.Vec<CategoryRow>, accs: std.Vec<Account
     let .Some(full) = tx_full(r.id)? else {
         return ""
     }
-    let rid: str = "$(r.id)"
+    let rid: str = "${r.id}"
     let action: str = "/transactions/$rid/update"
     tx_form_modal("txEdit$rid", "تعديل المعاملة", action, .Some(full), cats, accs, csrf)
 }

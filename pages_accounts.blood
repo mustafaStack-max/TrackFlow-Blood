@@ -61,7 +61,7 @@ fn build_accounts_page(rows: std.Vec<AccountRow>, total_cents: i64, active_count
             let gear_ic: str = icon("gear")
             let active_pill: str = if r.is_active == 1 { "" } else { "<span class=\"pill gray\">موقوف</span>" }
             let modal: str = account_edit_modal(r.clone(), csrf)
-            s.push("<div class=\"card\">\n<div class=\"card-h\"><div class=\"card-t\">$type_ic ${esc(r.name)} $active_pill</div><div style=\"display:flex;gap:6px\"><button class=\"icon-btn\" data-open=\"accEdit$(r.id)\" title=\"تعديل\">$gear_ic</button></div></div>\n<div class=\"$balance_cls\">$balance_txt</div>\n<div class=\"kpi-lbl\">$type_lbl · ${r.currency}</div>\n<form method=\"POST\" action=\"/accounts/${r.uuid}/delete\" data-confirm=\"حذف الحساب؟ ستبقى معاملاته لكنه يُستثنى من الإحصائيات.\" style=\"margin-top:10px\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-danger btn-sm\" type=\"submit\">حذف</button></form>\n</div>\n$modal\n")
+            s.push("<div class=\"card\">\n<div class=\"card-h\"><div class=\"card-t\">$type_ic ${esc(r.name)} $active_pill</div><div style=\"display:flex;gap:6px\"><button class=\"icon-btn\" data-open=\"accEdit${r.id}\" title=\"تعديل\">$gear_ic</button></div></div>\n<div class=\"$balance_cls\">$balance_txt</div>\n<div class=\"kpi-lbl\">$type_lbl · ${r.currency}</div>\n<form method=\"POST\" action=\"/accounts/${r.uuid}/delete\" data-confirm=\"حذف الحساب؟ ستبقى معاملاته لكنه يُستثنى من الإحصائيات.\" style=\"margin-top:10px\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-danger btn-sm\" type=\"submit\">حذف</button></form>\n</div>\n$modal\n")
         }
         s.push("</div>")
     }
@@ -98,7 +98,7 @@ fn account_create_modal() -> str {
 
 fn account_edit_modal(move r: AccountRow, csrf: str) -> str {
     let fields: str = account_fields(.Some(r.clone()))
-    "<div class=\"overlay\" id=\"accEdit$(r.id)\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>تعديل الحساب</h3><button class=\"x-btn\" onclick=\"tfClose('accEdit$(r.id)')\">✕</button></div>\n<form method=\"POST\" action=\"/accounts/${r.uuid}/update\">$fields<input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">حفظ التعديلات</button></form></div></div>"
+    "<div class=\"overlay\" id=\"accEdit${r.id}\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>تعديل الحساب</h3><button class=\"x-btn\" onclick=\"tfClose('accEdit${r.id}')\">✕</button></div>\n<form method=\"POST\" action=\"/accounts/${r.uuid}/update\">$fields<input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">حفظ التعديلات</button></form></div></div>"
 }
 
 /// إنشاء حساب (الاسم فريد لكل مستخدم كما في الأصل).

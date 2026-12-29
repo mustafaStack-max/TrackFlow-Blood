@@ -116,7 +116,7 @@ fn build_recurring_page(rules: std.Vec<RuleRow>, inbox: std.Vec<OccurrenceRow>, 
             let cat_nm: str = esc(o.category_name)
             let acc_nm: str = esc(o.account_name)
             let due_dt: str = o.due_date
-            let oid: str = "$(o.id)"
+            let oid: str = "${o.id}"
             s.push("<div style=\"display:flex;gap:12px;align-items:center;padding:10px;border-bottom:1px solid var(--b);flex-wrap:wrap\">\n<div style=\"flex:1;min-width:180px\"><strong>$rule_nm</strong><div class=\"kpi-lbl\">$cat_nm · $acc_nm · $type_lbl · <span class=\"mono\">$due_dt</span></div></div>\n<span class=\"amount priv\">$amount_txt</span>\n<span class=\"$status_pill\">$status_lbl</span>\n<div style=\"display:flex;gap:6px\">\n<form method=\"POST\" action=\"/recurring-occurrences/$oid/approve\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-primary btn-sm\" type=\"submit\">موافقة</button></form>\n<form method=\"POST\" action=\"/recurring-occurrences/$oid/skip\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-sm\" type=\"submit\">تخطي</button></form>\n</div>\n</div>\n")
         }
         s.push("</div>\n")
@@ -159,7 +159,7 @@ fn build_recurring_page(rules: std.Vec<RuleRow>, inbox: std.Vec<OccurrenceRow>, 
         for i in 0..suggestions.len() {
             let sug: Suggestion = suggestions.get(i) ?? Suggestion { name: "", avg_cents: 0, count: 0 }
             let avg_txt: str = fmt_mad(sug.avg_cents)
-            s.push("<div style=\"display:flex;gap:12px;align-items:center;padding:10px;border-bottom:1px solid var(--b)\">\n<div style=\"flex:1\"><strong>${esc(sug.name)}</strong><div class=\"kpi-lbl\">${sug.count} عملية متشابهة بمتوسط <span class=\"priv\">$avg_txt</span></div></div>\n<button class=\"btn btn-sm btn-primary\" data-open=\"sugModal$(i)\">إنشاء التزام</button>\n</div>\n")
+            s.push("<div style=\"display:flex;gap:12px;align-items:center;padding:10px;border-bottom:1px solid var(--b)\">\n<div style=\"flex:1\"><strong>${esc(sug.name)}</strong><div class=\"kpi-lbl\">${sug.count} عملية متشابهة بمتوسط <span class=\"priv\">$avg_txt</span></div></div>\n<button class=\"btn btn-sm btn-primary\" data-open=\"sugModal${i}\">إنشاء التزام</button>\n</div>\n")
             let modal: str = suggestion_modal(i, sug, cats, accs, csrf)?
             s.push(modal)
         }
@@ -442,7 +442,7 @@ fn cat_select_opts(cats: std.Vec<CategoryRow>, selected: Option<i64>) -> str {
             .Some(s) => if c.id == s { " selected" } else { "" }
             .None => ""
         }
-        out.push("<option value=\"$(c.id)\"$mark>${esc(c.name)}</option>")
+        out.push("<option value=\"${c.id}\"$mark>${esc(c.name)}</option>")
     }
     out
 }
@@ -457,7 +457,7 @@ fn acc_select_opts(accs: std.Vec<AccountRow>, selected: Option<i64>) -> str {
             .Some(s) => if a.id == s { " selected" } else { "" }
             .None => ""
         }
-        out.push("<option value=\"$(a.id)\"$mark>${esc(a.name)}</option>")
+        out.push("<option value=\"${a.id}\"$mark>${esc(a.name)}</option>")
     }
     out
 }

@@ -161,12 +161,12 @@ fn build_goals_page(rows: std.Vec<GoalRow>, csrf: str) -> str needs { std.sys.Cl
                 .None => ""
             }
             let contribute_btn: str = if status != "completed" {
-                "<button class=\"btn btn-primary btn-sm\" data-open=\"contribute$(r.id)\">إضافة مُدخر</button>"
+                "<button class=\"btn btn-primary btn-sm\" data-open=\"contribute${r.id}\">إضافة مُدخر</button>"
             } else {
                 ""
             }
-            let edit_btn: str = "<button class=\"icon-btn\" data-open=\"goalEdit$(r.id)\" title=\"تعديل\">$gear_ic</button>"
-            let rid: str = "$(r.id)"
+            let edit_btn: str = "<button class=\"icon-btn\" data-open=\"goalEdit${r.id}\" title=\"تعديل\">$gear_ic</button>"
+            let rid: str = "${r.id}"
             let modal: str = goal_edit_modal(r.clone(), csrf)
             let c_modal: str = contribute_modal(r, csrf)
             s.push("<div class=\"card\">\n<div class=\"card-h\"><div class=\"card-t\"><span class=\"cat-dot\" style=\"background:$color;width:14px;height:14px\"></span> ${esc(r.name)}</div>$edit_btn</div>\n<div style=\"display:flex;gap:10px;align-items:baseline\"><span class=\"kpi-val amount priv\">$saved_txt</span><span class=\"kpi-lbl\">من <span class=\"priv\">$target_txt</span></span><span class=\"$pill_cls\">$pill</span></div>\n<div class=\"$bar_cls\" style=\"margin:12px 0\"><i style=\"width:$pct_txt\"></i></div>\n<div class=\"kpi-lbl\">$pct_txt من الهدف</div>\n$deadline_html\n$pace_html\n<div style=\"display:flex;gap:8px;margin-top:12px\">$contribute_btn<form method=\"POST\" action=\"/goals/${r.uuid}/delete\" data-confirm=\"حذف الهدف؟\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-danger btn-sm\" type=\"submit\">حذف</button></form></div>\n</div>\n$modal\n$c_modal\n")
@@ -192,14 +192,14 @@ fn goal_form_modal(modal_id: str, title: str, action: str, existing: Option<Goal
 }
 
 fn goal_edit_modal(move r: GoalRow, csrf: str) -> str {
-    let mid: str = "goalEdit$(r.id)"
+    let mid: str = "goalEdit${r.id}"
     let action: str = "/goals/${r.uuid}/update"
     let fields: str = goal_fields(.Some(r))
     "<div class=\"overlay\" id=\"$mid\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>تعديل الهدف</h3><button class=\"x-btn\" onclick=\"tfClose('$mid')\">✕</button></div>\n<form method=\"POST\" action=\"$action\">$fields<input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">حفظ</button></form></div></div>"
 }
 
 fn contribute_modal(r: GoalRow, csrf: str) -> str {
-    let mid: str = "contribute$(r.id)"
+    let mid: str = "contribute${r.id}"
     let action: str = "/goals/${r.uuid}/contribute"
     "<div class=\"overlay\" id=\"$mid\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>إضافة مُدخر — ${esc(r.name)}</h3><button class=\"x-btn\" onclick=\"tfClose('$mid')\">✕</button></div>\n<form method=\"POST\" action=\"$action\">\n<div class=\"field\"><label>// المبلغ</label><input name=\"amount\" placeholder=\"0.00\" inputmode=\"decimal\" required></div>\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">إضافة</button>\n</form></div></div>"
 }

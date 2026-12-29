@@ -65,7 +65,7 @@ fn build_transfers_page(rows: std.Vec<TransferRow>, accs: std.Vec<AccountRow>, t
             let to_name: str = esc(r.to_name)
             let tr_desc: str = esc(r.description)
             let tr_date: str = r.transfer_date
-            let rid: str = "$(r.id)"
+            let rid: str = "${r.id}"
             s.push("<tr><td>$from_name</td><td>$to_name</td><td>$tr_desc</td><td class=\"mono\" style=\"color:var(--t3)\">$tr_date</td><td class=\"amount priv\">$amount_txt</td><td class=\"amount neg priv\">$fee_txt</td><td><button class=\"icon-btn\" data-open=\"trEdit$rid\" title=\"تعديل\">$gear_ic</button></td></tr>\n")
             let modal: str = transfer_edit_modal(r.clone(), accs, csrf)
             s.push(modal)
@@ -94,7 +94,7 @@ fn transfer_fields(t: Option<TransferRow>, accs: std.Vec<AccountRow>) -> str {
             .Some(r) => if a.id == r.from_account_id { " selected" } else { "" }
             .None => ""
         }
-        from_sel.push("<option value=\"$(a.id)\"$mark>${esc(a.name)}</option>")
+        from_sel.push("<option value=\"${a.id}\"$mark>${esc(a.name)}</option>")
     }
     let to_sel: str = "<option value=\"\">— إلى —</option>"
     for i in 0..accs.len() {
@@ -105,7 +105,7 @@ fn transfer_fields(t: Option<TransferRow>, accs: std.Vec<AccountRow>) -> str {
             .Some(r) => if a.id == r.to_account_id { " selected" } else { "" }
             .None => ""
         }
-        to_sel.push("<option value=\"$(a.id)\"$mark>${esc(a.name)}</option>")
+        to_sel.push("<option value=\"${a.id}\"$mark>${esc(a.name)}</option>")
     }
     "<div class=\"form-grid\">\n<div class=\"field\"><label>// من حساب</label><select name=\"from_account_id\" required>$from_sel</select></div>\n<div class=\"field\"><label>// إلى حساب</label><select name=\"to_account_id\" required>$to_sel</select></div>\n<div class=\"field\"><label>// المبلغ</label><input name=\"amount\" value=\"$amount\" placeholder=\"0.00\" inputmode=\"decimal\" required></div>\n<div class=\"field\"><label>// الرسوم</label><input name=\"fee\" value=\"$fee\" placeholder=\"0.00\" inputmode=\"decimal\"></div>\n<div class=\"field\"><label>// التاريخ</label><input type=\"date\" name=\"transfer_date\" value=\"$date\" required></div>\n<div class=\"field\"><label>// الوصف</label><input name=\"description\" value=\"$desc\" placeholder=\"مثال: تحويل راتب\"></div>\n</div>"
 }
@@ -117,7 +117,7 @@ fn transfer_form_modal(modal_id: str, title: str, action: str, existing: Option<
 }
 
 fn transfer_edit_modal(move r: TransferRow, accs: std.Vec<AccountRow>, csrf: str) -> str {
-    let rid: str = "$(r.id)"
+    let rid: str = "${r.id}"
     let action: str = "/transfers/$rid/update"
     transfer_form_modal("trEdit$rid", "تعديل التحويل", action, .Some(r), accs, csrf)
 }

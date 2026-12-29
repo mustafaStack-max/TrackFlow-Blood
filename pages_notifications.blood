@@ -1,0 +1,79 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// التنبيهات: نقاط JSON للجرس (قائمة + قراءة الكل + قراءة واحد) — مثل NotificationController.
+// Notifications: JSON endpoints for the bell (list, read-all, read-one).
+// ─────────────────────────────────────────────────────────────────────────────
+
+@derive(sql.Row)
+pub struct NotifRow {
+    pub id: i64,
+    pub type: str,
+    pub data_json: str,
+    pub read_at: Option<str>,
+    pub created_at: str,
+}
+
+/// استخراج حقل نصي من JSON مبسط (data_json من إنتاجنا).
+fn json_str_field(move json: str, key: str) -> str {
+    let pat: str = "\"$key\":\""
+    let at: u64 = json.find(pat) catch { std.NotFound {} => return "" }
+    let from: u64 = at + pat.len()
+    let end: u64 = json.find_from("\"", from) catch { std.NotFound {} => return "" }
+    json[from..end].clone()
+}
+
+pub fn handle_notifications(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db } fails { sql.Error } {
+    let .Some(user) = ctx.user else {
+        return json_response(401, "{\"error\":\"unauthorized\"}")
+    }
+    let rows: std.Vec<NotifRow> = sql.query_as<NotifRow>(
+        "SELECT id, type, data_json, read_at, created_at FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 15",
+        [sql.int(user.id)],
+    )?
+    let unread: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL", [sql.int(user.id)])?
+    let s: str = "{\"unread\":$unread,\"notifications\":["
+    let _ = s
+    let body: str = "{\"unread\":$unread,\"notifications\":["
+    for i in 0..rows.len() {
+        let r: NotifRow = rows.get(i) ?? NotifRow { id: 0, type: "", data_json: "", read_at: .None, created_at: "" }
+        let title: str = json_str_field(r.data_json.clone(), "title").replace("\\", "")
+        let notif_body: str = json_str_field(r.data_json.clone(), "body").replace("\\", "")
+        let icon: str = json_str_field(r.data_json.clone(), "icon")
+        let read: str = match r.read_at {
+            .Some(t) => t
+            .None => ""
+        }
+        let read_json: str = if read.len() > 0 { "\"$read\"" } else { "null" }
+        if i > 0 {
+            body.push(",")
+        }
+        let rid: str = "${r.id}"
+        let ntype: str = r.type
+        let ncreated: str = r.created_at
+        body.push("{\"id\":$rid,\"type\":\"$ntype\",\"title\":\"$title\",\"body\":\"$notif_body\",\"icon\":\"$icon\",\"created_at\":\"$ncreated\",\"read_at\":$read_json}")
+    }
+    body.push("]}")
+    json_response(200, body)
+}
+
+pub fn handle_notifications_read_all(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(user) = ctx.user else {
+        return json_response(401, "{\"error\":\"unauthorized\"}")
+    }
+    let stamp: str = now_stamp()
+    let _ = sql.exec("UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL", [sql.text(stamp), sql.int(user.id)])?
+    json_response(200, "{\"ok\":true}")
+}
+
+pub fn handle_notification_read(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(user) = ctx.user else {
+        return json_response(401, "{\"error\":\"unauthorized\"}")
+    }
+    let .Some(id) = path_id(req) else {
+        return json_response(400, "{\"error\":\"bad_id\"}")
+    }
+    let stamp: str = now_stamp()
+    let _ = sql.exec("UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ?", [sql.text(stamp), sql.int(id), sql.int(user.id)])?
+    json_response(200, "{\"ok\":true}")
+}
