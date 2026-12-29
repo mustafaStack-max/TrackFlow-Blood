@@ -1,0 +1,122 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// صفحات المصادقة: تسجيل الدخول/التسجيل/الخروج — مطابقة لـ Breeze في الأصل
+// (البريد + كلمة المرور للدخول؛ اسم مستخدم + بريد + تأكيد كلمة المرور للتسجيل).
+// ─────────────────────────────────────────────────────────────────────────────
+
+fn auth_error_msg(e: AuthError) -> str {
+    match e {
+        .UsernameTaken => "اسم المستخدم مأخوذ بالفعل"
+        .EmailTaken => "البريد الإلكتروني مستخدم مسبقاً"
+        .EmailInvalid => "البريد الإلكتروني غير صالح"
+        .PasswordShort => "كلمة المرور يجب أن تكون 8 أحرف على الأقل"
+        .PasswordMismatch => "تأكيد كلمة المرور غير مطابق"
+        .BadCredentials => "بيانات الدخول غير صحيحة"
+        .Inactive => "الحساب معطل — تواصل مع الدعم"
+        .TooManyTries => "محاولات كثيرة، حاول بعد قليل"
+    }
+}
+
+pub fn page_login(q: str, ctx: Ctx) -> http.Response {
+    if ctx.user is .Some {
+        return redirect("/dashboard")
+    }
+    let err: str = q_param(q, "err")
+    let f_email: str = field("البريد الإلكتروني", "email", "email", "", "you@trackflow.ma", err)
+    let f_pass: str = field("كلمة المرور", "password", "password", "", "••••••••", "")
+    let body: str = "<form method=\"POST\" action=\"/login\">\n$f_email\n$f_pass\n<button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:8px\">تسجيل الدخول</button>\n</form>\n<div class=\"auth-foot\">ليس لديك حساب؟ <a href=\"/register\">أنشئ حساباً جديداً</a></div>"
+    html_response(200, auth_shell("تسجيل الدخول", body))
+}
+
+pub fn handle_login(req: http.Request, ctx: Ctx) -> http.Response
+    needs { sql.Db, crypto.Crypto, std.sys.Clock, std.sys.Random }
+    fails { sql.Error, crypto.Error, std.os.Errno }
+{
+    let body: [u8] = req.body_bytes()
+    let form: str = std.bytes.to_str(body) ?? ""
+    let pairs: std.Vec<(str, str)> = http.Form.parse(form)
+    let email: str = http.Form.get_cloned(pairs, "email") ?? ""
+    let password: str = http.Form.get_cloned(pairs, "password") ?? ""
+    try {
+        login_user(email, password)?
+        let clean_email: str = email.trim()
+        let .Some(row) = sql.query_opt<UserRow>("SELECT id, uuid, username, email, password, is_active FROM users WHERE email = ? AND deleted_at IS NULL", [sql.text(clean_email)])? else {
+            return redirect("/login?err=بيانات+الدخول+غير+صحيحة")
+        }
+        let (token, _): (str, str) = create_session(row.id)?
+        let r: http.Response = redirect("/dashboard")
+        let (ck, cv): (str, str) = session_cookie(token)
+        r.with_header(ck, cv)
+    } catch {
+        AuthError.UsernameTaken => { let m: str = auth_error_msg(AuthError.UsernameTaken); redirect("/login?err=$m") }
+        AuthError.EmailTaken => { let m: str = auth_error_msg(AuthError.EmailTaken); redirect("/login?err=$m") }
+        AuthError.EmailInvalid => { let m: str = auth_error_msg(AuthError.EmailInvalid); redirect("/login?err=$m") }
+        AuthError.PasswordShort => { let m: str = auth_error_msg(AuthError.PasswordShort); redirect("/login?err=$m") }
+        AuthError.PasswordMismatch => { let m: str = auth_error_msg(AuthError.PasswordMismatch); redirect("/login?err=$m") }
+        AuthError.BadCredentials => { let m: str = auth_error_msg(AuthError.BadCredentials); redirect("/login?err=$m") }
+        AuthError.Inactive => { let m: str = auth_error_msg(AuthError.Inactive); redirect("/login?err=$m") }
+        AuthError.TooManyTries => { let m: str = auth_error_msg(AuthError.TooManyTries); redirect("/login?err=$m") }
+        e => fail e
+    }
+}
+
+pub fn page_register(q: str, ctx: Ctx) -> http.Response {
+    if ctx.user is .Some {
+        return redirect("/dashboard")
+    }
+    let err: str = q_param(q, "err")
+    let f_user: str = field("اسم المستخدم", "username", "text", "", "مثال: youssef", "")
+    let f_email: str = field("البريد الإلكتروني", "email", "email", "", "you@trackflow.ma", "")
+    let f_pass: str = field("كلمة المرور", "password", "password", "", "••••••••", "")
+    let f_pass2: str = field("تأكيد كلمة المرور", "password_confirmation", "password", "", "••••••••", err)
+    let body: str = "<form method=\"POST\" action=\"/register\">\n$f_user\n$f_email\n$f_pass\n$f_pass2\n<button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:8px\">إنشاء الحساب</button>\n</form>\n<div class=\"auth-foot\">لديك حساب بالفعل؟ <a href=\"/login\">سجّل الدخول</a></div>"
+    html_response(200, auth_shell("حساب جديد", body))
+}
+
+pub fn handle_register(req: http.Request, ctx: Ctx) -> http.Response
+    needs { sql.Db, crypto.Crypto, std.sys.Clock, std.sys.Random }
+    fails { sql.Error, crypto.Error, std.os.Errno }
+{
+    let body: [u8] = req.body_bytes()
+    let form: str = std.bytes.to_str(body) ?? ""
+    let pairs: std.Vec<(str, str)> = http.Form.parse(form)
+    let username: str = http.Form.get_cloned(pairs, "username") ?? ""
+    let email: str = http.Form.get_cloned(pairs, "email") ?? ""
+    let password: str = http.Form.get_cloned(pairs, "password") ?? ""
+    let password_confirmation: str = http.Form.get_cloned(pairs, "password_confirmation") ?? ""
+    try {
+        register_user(username, email, password, password_confirmation)?
+        let (token, _): (str, str) = create_session(user_id_by_email(email.trim())?)?
+        let r: http.Response = redirect("/dashboard")
+        let (ck, cv): (str, str) = session_cookie(token)
+        r.with_header(ck, cv)
+    } catch {
+        AuthError.UsernameTaken => { let m: str = auth_error_msg(AuthError.UsernameTaken); redirect("/register?err=$m") }
+        AuthError.EmailTaken => { let m: str = auth_error_msg(AuthError.EmailTaken); redirect("/register?err=$m") }
+        AuthError.EmailInvalid => { let m: str = auth_error_msg(AuthError.EmailInvalid); redirect("/register?err=$m") }
+        AuthError.PasswordShort => { let m: str = auth_error_msg(AuthError.PasswordShort); redirect("/register?err=$m") }
+        AuthError.PasswordMismatch => { let m: str = auth_error_msg(AuthError.PasswordMismatch); redirect("/register?err=$m") }
+        AuthError.BadCredentials => { let m: str = auth_error_msg(AuthError.BadCredentials); redirect("/register?err=$m") }
+        AuthError.Inactive => { let m: str = auth_error_msg(AuthError.Inactive); redirect("/register?err=$m") }
+        AuthError.TooManyTries => { let m: str = auth_error_msg(AuthError.TooManyTries); redirect("/register?err=$m") }
+        e => fail e
+    }
+}
+
+pub fn user_id_by_email(email: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql.scalar<i64>("SELECT id FROM users WHERE email = ? AND deleted_at IS NULL", [sql.text(email)])?
+}
+
+pub fn handle_logout(req: http.Request, ctx: Ctx) -> http.Response
+    needs { sql.Db }
+    fails { sql.Error }
+{
+    match ctx.session {
+        .Some(s) => destroy_session(s.id)?
+        .None => ()
+    }
+    let r: http.Response = redirect("/")
+    let (ck, cv): (str, str) = clear_session_cookie()
+    r.with_header(ck, cv)
+}

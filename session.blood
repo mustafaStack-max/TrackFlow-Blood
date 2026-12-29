@@ -1,0 +1,164 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// الجلسات: كوكيز آمنة، CSRF، رسائل وميض — مثل جلسات Laravel في الأصل.
+// Sessions: HttpOnly cookie, CSRF token, flash messages.
+// ─────────────────────────────────────────────────────────────────────────────
+
+pub const SESSION_COOKIE: str = "trackflow_session"
+
+/// قراءة كوكيز الطلب في خريطة (name -> value).
+pub fn parse_cookies(header_val: str) -> std.Map<str, str> {
+    let out: std.Map<str, str> = std.Map.new()
+    let parts: std.Vec<str> = header_val.split(";")
+    for i in 0..parts.len() {
+        let p: str = (parts.get(i) ?? "").trim()
+        let kv: std.Vec<str> = p.split("=")
+        if kv.len() == 2 {
+            out.insert(kv.get(0) ?? "", kv.get(1) ?? "")
+        }
+    }
+    out
+}
+
+/// جلسة نشطة محملة من الكوكيز.
+pub struct Session {
+    pub id: str,
+    pub user_id: i64,
+    pub csrf_token: str,
+    pub flash: str,
+    pub flash_type: str,
+}
+
+/// تحميل الجلسة من كوكيز الطلب (تحذف المنتهية تلقائياً).
+pub fn load_session(req: http.Request) -> Option<Session>
+    needs { sql.Db, std.sys.Clock }
+    fails { sql.Error }
+{
+    let cookie_header: str = req.header("cookie") ?? ""
+    let cookies: std.Map<str, str> = parse_cookies(cookie_header)
+    let .Some(token) = cookies.get_cloned(SESSION_COOKIE) else {
+        return .None
+    }
+    if token.len() != 64 {
+        return .None
+    }
+    // حماية من الحقن: تحقق أن الرمز سداسي فقط
+    for i in 0..token.len() {
+        let c: u8 = token.byte(i)
+        if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') {
+            return .None
+        }
+    }
+    let .Some(row) = sql.query_opt<SessRow>("SELECT token, user_id, csrf_token, flash, flash_type, last_activity FROM sessions WHERE token = ?", [sql.text(token)])? else {
+        return .None
+    }
+    if unix_now() - row.last_activity > SESSION_LIFETIME_SECS {
+        let _ = sql.exec("DELETE FROM sessions WHERE token = ?", [sql.text(token)])?
+        return .None
+    }
+    .Some(Session {
+        id: row.token,
+        user_id: row.user_id,
+        csrf_token: row.csrf_token,
+        flash: row.flash,
+        flash_type: row.flash_type,
+    })
+}
+
+@derive(sql.Row)
+priv struct SessRow {
+    token: str,
+    user_id: i64,
+    csrf_token: str,
+    flash: str,
+    flash_type: str,
+    last_activity: i64,
+}
+
+/// إنشاء جلسة جديدة لمستخدم (تسجيل دخول / تسجيل).
+pub fn create_session(user_id: i64) -> (str, str)
+    needs { sql.Db, std.sys.Clock, std.sys.Random }
+    fails { sql.Error, std.os.Errno }
+{
+    let token: str = session_token()?
+    let csrf: str = session_token()?[0..60].clone()
+    let now: i64 = unix_now()
+    let created: str = now_stamp()
+    let _ = sql.exec("INSERT INTO sessions(token, user_id, csrf_token, flash, flash_type, last_activity, created_at) VALUES(?, ?, ?, '', '', ?, ?)", [sql.text(token), sql.int(user_id), sql.text(csrf), sql.int(now), sql.text(created)])?
+    (token, csrf)
+}
+
+/// تحديث نشاط الجلسة + مسح الوميض (يُستدعى بعد قراءة الجلسة إن كانت تحمل رسالة).
+pub fn touch_session(session_id: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let n: i64 = unix_now()
+    let _ = sql.exec("UPDATE sessions SET last_activity = ?, flash = '', flash_type = '' WHERE token = ?", [sql.int(n), sql.text(session_id)])?
+}
+
+/// إنهاء الجلسة (تسجيل خروج).
+pub fn destroy_session(session_id: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("DELETE FROM sessions WHERE token = ?", [sql.text(session_id)])?
+}
+
+/// تعيين رسالة وميض للجلسة.
+pub fn set_flash(session_id: str, kind: str, msg: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("UPDATE sessions SET flash = ?, flash_type = ? WHERE token = ?", [sql.text(msg), sql.text(kind), sql.text(session_id)])?
+}
+
+/// التحقق من رمز CSRF: من هيدر X-CSRF-Token أو حقل _token في النموذج.
+pub fn check_csrf(req: http.Request, session: Session) -> bool {
+    let header_tok: str = req.header("x-csrf-token") ?? ""
+    if header_tok == session.csrf_token && header_tok.len() == 60 {
+        return true
+    }
+    let body: [u8] = req.body_bytes()
+    let form: str = std.bytes.to_str(body) ?? ""
+    let pairs: std.Vec<(str, str)> = http.Form.parse(form)
+    let .Some(tok) = http.Form.get_cloned(pairs, "_token") else {
+        return false
+    }
+    tok == session.csrf_token
+}
+
+/// كوكي الجلسة بصيغة HTTP.
+pub fn session_cookie(token: str) -> (str, str) {
+    (
+        "set-cookie",
+        "$SESSION_COOKIE=$token; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000",
+    )
+}
+
+/// كوكي حذف الجلسة.
+pub fn clear_session_cookie() -> (str, str) {
+    ("set-cookie", "$SESSION_COOKIE=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
+}
+
+/// اختباري: تحميل جلسة برمز صريح.
+pub fn load_session_raw(token: str) -> Option<Session>
+    needs { sql.Db, std.sys.Clock }
+    fails { sql.Error }
+{
+    let .Some(row) = sql.query_opt<SessRow>("SELECT token, user_id, csrf_token, flash, flash_type, last_activity FROM sessions WHERE token = ?", [sql.text(token)])? else {
+        return .None
+    }
+    .Some(Session {
+        id: row.token,
+        user_id: row.user_id,
+        csrf_token: row.csrf_token,
+        flash: row.flash,
+        flash_type: row.flash_type,
+    })
+}
+
+/// قراءة المستخدم من الجلسة الحالية.
+pub fn current_user_id(session: Option<Session>) -> Option<i64> {
+    match session {
+        .Some(s) => .Some(s.user_id)
+        .None => .None
+    }
+}
+
+/// مستخدم مسجل الدخول؟
+pub fn is_logged_in(session: Option<Session>) -> bool {
+    session is .Some
+}

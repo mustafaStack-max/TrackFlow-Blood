@@ -1,0 +1,203 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// الموجه: جدول الطرق + التوزيع (مطابق لجدول مسارات الأصل routes/web.php).
+// Router: route table + dispatch, mirroring the original routes/web.php.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// سياق الطلب: الجلسة + المستخدم الحالي.
+pub struct Ctx {
+    pub session: Option<Session>,
+    pub user: Option<UserInfo>,
+}
+
+pub fn redirect(url: str) -> http.Response {
+    http.Response.empty(302).with_header("location", url)
+}
+
+pub fn redirect_flash(session: Option<Session>, url: str, kind: str, msg: str)
+    needs { sql.Db }
+    fails { sql.Error }
+{
+    match session {
+        .Some(s) => set_flash(s.id, kind, msg)?
+        .None => ()
+    }
+}
+
+pub fn html_response(code: u16, move page: str) -> http.Response {
+    http.Response.text(code, move page).with_content_type("text/html; charset=utf-8")
+}
+
+pub fn json_response(code: u16, move body: str) -> http.Response {
+    http.Response.text(code, move body).with_content_type("application/json")
+}
+
+/// إحصاءات الشريط الجانبي (عدد الحسابات والمعاملات + صافي الثروة).
+pub struct NavStats {
+    pub accounts: i64,
+    pub transactions: i64,
+    pub net_worth_cents: i64,
+}
+
+pub fn nav_stats(user_id: i64) -> NavStats needs { sql.Db } fails { sql.Error } {
+    let accounts: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM accounts WHERE user_id = ? AND deleted_at IS NULL", [sql.int(user_id)])?
+    let transactions: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM transactions WHERE user_id = ? AND deleted_at IS NULL", [sql.int(user_id)])?
+    let net_worth: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(balance_cents), 0) FROM accounts WHERE user_id = ? AND deleted_at IS NULL", [sql.int(user_id)])?
+    NavStats { accounts, transactions, net_worth_cents: net_worth }
+}
+
+/// يتطلب تسجيل دخول — يعيد توجيه للضيوف إلى /login.
+fn require_login(ctx: Ctx) -> Option<http.Response> {
+    match ctx.user {
+        .Some(_) => .None
+        .None => .Some(redirect("/login"))
+    }
+}
+
+/// توزيع الطلبات على المعالجات (رقم الطريق = ترتيب التسجيل).
+fn dispatch(req: http.Request, ctx: Ctx) -> http.Response
+    needs { sql.Db, crypto.Crypto, std.sys.Clock, std.sys.Random }
+    fails { sql.Error, crypto.Error, std.os.Errno }
+{
+    let q: str = std.bytes.to_str(req.query()) ?? ""
+    let method: str = method_str(req.method())
+    match req.route_id() {
+        0u32 => pages_welcome(req, ctx)
+        1u32 => page_login(q, ctx)
+        2u32 => handle_login(req, ctx)?
+        3u32 => page_register(q, ctx)
+        4u32 => handle_register(req, ctx)?
+        5u32 => handle_logout(req, ctx)?
+        10u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            page_dashboard(q, ctx)?
+        }
+        62u32 => http.Response.text(200, APP_CSS.clone()).with_content_type("text/css; charset=utf-8")
+        63u32 => http.Response.text(200, APP_JS.clone()).with_content_type("application/javascript; charset=utf-8")
+        _ => not_found(ctx),
+    }
+}
+
+fn method_str(m: http.Method) -> str {
+    match m {
+        .Get => "GET"
+        .Post => "POST"
+        .Put => "PUT"
+        .Patch => "PATCH"
+        .Delete => "DELETE"
+        .Options => "OPTIONS"
+        .Head => "HEAD"
+        _ => "?"
+    }
+}
+
+fn not_found(ctx: Ctx) -> http.Response {
+    let body: str = "<div style=\"display:grid;place-items:center;min-height:80vh;text-align:center\"><div><div style=\"font-size:4rem\">🧭</div><h2>الصفحة غير موجودة</h2><p style=\"color:var(--t3)\">404 — الرابط الذي طلبته غير متوفر.</p><a class=\"btn btn-primary\" href=\"/dashboard\" style=\"margin-top:14px\">لوحة التحكم</a></div></div>"
+    let page: str = auth_shell("404", body)
+    html_response(404, page)
+}
+
+/// خدمة HTTP الرئيسية.
+pub layer TrackApp: http.App
+    needs { sql.Db, crypto.Crypto, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+{
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add_endpoint(http.get_route("/"), 0u32)?
+        b.add_endpoint(http.get_route("/login"), 1u32)?
+        b.add_endpoint(http.post_route("/login"), 2u32)?
+        b.add_endpoint(http.get_route("/register"), 3u32)?
+        b.add_endpoint(http.post_route("/register"), 4u32)?
+        b.add_endpoint(http.post_route("/logout"), 5u32)?
+        b.add_endpoint(http.get_route("/dashboard"), 10u32)?
+        b.add_endpoint(http.get_route("/assets/app.css"), 62u32)?
+        b.add_endpoint(http.get_route("/assets/app.js"), 63u32)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) {
+            return res
+        }
+        let req_path: str = std.bytes.to_str(req.path()) ?? "?"
+        let m: str = method_str(req.method())
+        let ans: http.Response = try {
+            let session: Option<Session> = load_session(req)?
+            let user: Option<UserInfo> = match session {
+                .Some(s) => user_by_id(s.user_id)?
+                .None => .None
+            }
+            let ctx: Ctx = Ctx { session, user }
+            // التحقق من CSRF لكل طلب يغيّر الحالة (عدا الدخول والتسجيل)
+            if m != "GET" && m != "HEAD" && req.route_id() != 2u32 && req.route_id() != 4u32 {
+                match ctx.session {
+                    .Some(s) => {
+                        if !check_csrf(req, s) {
+                            return html_response(419, auth_shell("انتهت الجلسة", "<div style=\"text-align:center;padding:40px\"><h2>419 — انتهت صلاحية الجلسة</h2><p style=\"color:var(--t3)\">ارجع وحدّث الصفحة ثم أعد المحاولة.</p></div>"))
+                        }
+                    }
+                    .None => {
+                        return redirect("/login")
+                    }
+                }
+            }
+            // مسح الوميض بعد التقاطه
+            match ctx.session {
+                .Some(s) => {
+                    if s.flash.len() > 0 {
+                        touch_session(s.id)?
+                    }
+                }
+                .None => ()
+            }
+            dispatch(req, ctx)?
+        } catch {
+            sql.Error.Connection => {
+                std.sys.Stdio.eprintln("E:sql.Connection $m $req_path")
+                http.Response.text(500, "خطأ داخلي في الخادم").with_content_type("text/plain; charset=utf-8")
+            }
+            sql.Error.Busy => {
+                std.sys.Stdio.eprintln("E:sql.Busy $m $req_path")
+                http.Response.text(500, "خطأ داخلي في الخادم").with_content_type("text/plain; charset=utf-8")
+            }
+            sql.Error.Timeout => {
+                std.sys.Stdio.eprintln("E:sql.Timeout $m $req_path")
+                http.Response.text(500, "خطأ داخلي في الخادم").with_content_type("text/plain; charset=utf-8")
+            }
+            sql.Error.UniqueViolation => {
+                std.sys.Stdio.eprintln("E:sql.UniqueViolation $m $req_path")
+                http.Response.text(500, "خطأ داخلي في الخادم").with_content_type("text/plain; charset=utf-8")
+            }
+            sql.Error.ForeignKeyViolation => {
+                std.sys.Stdio.eprintln("E:sql.ForeignKeyViolation $m $req_path")
+                http.Response.text(500, "خطأ داخلي في الخادم").with_content_type("text/plain; charset=utf-8")
+            }
+            sql.Error.Constraint => {
+                std.sys.Stdio.eprintln("E:sql.Constraint $m $req_path")
+                http.Response.text(500, "خطأ داخلي في الخادم").with_content_type("text/plain; charset=utf-8")
+            }
+            sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.Usage | sql.Error.Internal => {
+                std.sys.Stdio.eprintln("E:sql.other $m $req_path")
+                http.Response.text(500, "خطأ داخلي في الخادم").with_content_type("text/plain; charset=utf-8")
+            }
+            sql.Error.Syntax { at } => {
+                std.sys.Stdio.eprintln("E:sql.Syntax at $at $m $req_path")
+                http.Response.text(500, "خطأ داخلي في الخادم").with_content_type("text/plain; charset=utf-8")
+            }
+            sql.Error.MigrationMismatch { version } => {
+                std.sys.Stdio.eprintln("E:sql.MigrationMismatch $version")
+                http.Response.text(500, "خطأ داخلي في الخادم").with_content_type("text/plain; charset=utf-8")
+            }
+            std.os.Errno { .. } => {
+                std.sys.Stdio.eprintln("os error")
+                http.Response.text(500, "خطأ داخلي في الخادم").with_content_type("text/plain; charset=utf-8")
+            }
+            crypto.Error.AuthFailed | crypto.Error.InputTooLong | crypto.Error.InvalidKeyLength | crypto.Error.InvalidNonceLength | crypto.Error.InvalidSignatureLength | crypto.Error.InvalidOutputLength | crypto.Error.InvalidParams | crypto.Error.Unsupported | crypto.Error.Backend => {
+                std.sys.Stdio.eprintln("crypto error")
+                http.Response.text(500, "خطأ داخلي في الخادم").with_content_type("text/plain; charset=utf-8")
+            }
+        }
+        ans
+    }
+}

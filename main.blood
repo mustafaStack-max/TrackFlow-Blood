@@ -1,6 +1,6 @@
 namespace trackflow
 
-// نقطة الدخول — تُبنى تدريجياً مع كل مهمة.
+/// نقطة الدخول: يفتح قاعدة البيانات ويشغّل خادم HTTP.
 pub fn main() -> u8 {
     provide { std.sys.Host, crypto.Unaudited } {
         let code: u8 = try {
@@ -8,8 +8,13 @@ pub fn main() -> u8 {
             let _ = std.sys.Fs.make_dir_all("data")?
             provide { sql.sqlite.Open(db_path, .{}) } {
                 init_db()?
-                std.sys.Stdio.eprintln("TrackFlow (Blood) — قاعدة البيانات جاهزة: $db_path")
-                0u8
+                let port: str = std.sys.Env.var("TRACKFLOW_PORT") ?? "8091"
+                let port_num: u64 = std.num.parse_u64(port) ?? 8091
+                provide { TrackApp } {
+                    std.sys.Stdio.eprintln("TrackFlow (Blood) يعمل الآن — http://127.0.0.1:$port_num")
+                    http.serve(port_num.to_u16())?
+                    0u8
+                }
             }
         } catch {
             _ => {

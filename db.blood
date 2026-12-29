@@ -25,9 +25,12 @@ CREATE TABLE IF NOT EXISTS users (
     deleted_at TEXT
 );
 CREATE TABLE IF NOT EXISTS sessions (
-    id TEXT PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    token TEXT NOT NULL UNIQUE,
     user_id INTEGER NOT NULL,
     csrf_token TEXT NOT NULL,
+    flash TEXT NOT NULL DEFAULT '',
+    flash_type TEXT NOT NULL DEFAULT '',
     last_activity INTEGER NOT NULL,
     created_at TEXT NOT NULL
 );
@@ -265,12 +268,9 @@ priv fn seed_system_categories() needs { sql.Db, std.sys.Clock, std.sys.Random }
     let cats: std.Vec<(str, str, str)> = system_categories()
     for i in 0..cats.len() {
         let (name, icon, color) = cats.get(i) ?? ("", "", "")
-        let exists: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM categories WHERE name = $name AND is_system = 1", [sql.Val.Text(name.clone())])?
+        let exists: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM categories WHERE name = ? AND is_system = 1", [sql.text(name)])?
         if exists == 0 {
-            let _ = sql.exec(
-                "INSERT INTO categories(user_id, name, icon, color_hex, is_system, created_at, updated_at) VALUES(NULL, $name, $icon, $color, 1, $stamp, $stamp)",
-                [sql.Val.Text(name.clone()), sql.Val.Text(icon.clone()), sql.Val.Text(color.clone()), sql.Val.Text(stamp.clone())],
-            )?
+            let _ = sql.exec("INSERT INTO categories(user_id, name, icon, color_hex, is_system, created_at, updated_at) VALUES(NULL, ?, ?, ?, 1, ?, ?)", [sql.text(name), sql.text(icon), sql.text(color), sql.text(stamp), sql.text(stamp)])?
         }
     }
 }

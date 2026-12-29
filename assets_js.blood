@@ -1,0 +1,318 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// تفاعلات الواجهة — نفس سلوك الأصل (ثيم، خصوصية، بحث، تنبيهات، مودالات...).
+// Client-side behaviour, mirroring the original React interactions.
+// ─────────────────────────────────────────────────────────────────────────────
+
+pub const APP_JS: str = r###"(function () {
+  "use strict";
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+
+  /* ── الثيم ── */
+  function applyTheme() {
+    var t = localStorage.getItem("tf_theme") || "dark";
+    document.documentElement.setAttribute("data-theme", t);
+  }
+  window.tfToggleTheme = function () {
+    var cur = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
+    localStorage.setItem("tf_theme", cur);
+    applyTheme();
+  };
+
+  /* ── خصوصية المبالغ ── */
+  function applyPrivacy() {
+    var hidden = localStorage.getItem("tf:privacy:hideAmounts");
+    if (hidden === null) { hidden = "1"; localStorage.setItem("tf:privacy:hideAmounts", "1"); }
+    document.body.classList.toggle("priv-off", hidden !== "1");
+    $$("[data-privacy-btn]").forEach(function (b) {
+      b.style.color = hidden === "1" ? "var(--gold)" : "";
+      b.title = hidden === "1" ? "إظهار المبالغ" : "إخفاء المبالغ";
+    });
+  }
+  window.tfTogglePrivacy = function () {
+    var cur = localStorage.getItem("tf:privacy:hideAmounts") === "1";
+    localStorage.setItem("tf:privacy:hideAmounts", cur ? "0" : "1");
+    applyPrivacy();
+  };
+
+  /* ── الشريط الجانبي ── */
+  function applySidebar() {
+    var collapsed = localStorage.getItem("tf_sidebar_collapsed") === "1";
+    document.body.classList.toggle("side-collapsed", collapsed);
+  }
+  window.tfToggleSidebar = function () {
+    if (window.innerWidth <= 900) { document.body.classList.toggle("side-open"); return; }
+    var cur = document.body.classList.contains("side-collapsed");
+    localStorage.setItem("tf_sidebar_collapsed", cur ? "0" : "1");
+    document.body.classList.toggle("side-collapsed", !cur);
+  };
+
+  /* ── المودالات ── */
+  window.tfOpen = function (id) {
+    var m = document.getElementById(id);
+    if (!m) { return; }
+    m.style.display = "grid";
+    var first = m.querySelector("input:not([type=hidden]), select, textarea");
+    if (first) { setTimeout(function () { first.focus(); }, 60); }
+  };
+  window.tfClose = function (id) {
+    var m = document.getElementById(id);
+    if (m) { m.style.display = "none"; }
+  };
+  document.addEventListener("click", function (e) {
+    if (e.target.classList && e.target.classList.contains("overlay")) { e.target.style.display = "none"; }
+    $$("[data-modal]").forEach(function (b) {
+      if (b.contains(e.target) && !e.target.closest("form")) {
+        var id = b.getAttribute("data-modal");
+        var modal = document.getElementById(id);
+        if (modal) {
+          var form = modal.querySelector("form");
+          if (form) { form.reset(); }
+          $$("[data-dyn]", modal).forEach(function (el) { el.style.display = ""; });
+        }
+      }
+    });
+    var p = e.target.closest && e.target.closest("[data-open]");
+    if (p) { e.preventDefault(); tfOpen(p.getAttribute("data-open")); }
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") {
+      $$(".overlay").forEach(function (m) { m.style.display = "none"; });
+      var pal = $("#palette"); if (pal) { pal.style.display = "none"; }
+      var np = $("#notifPop"); if (np) { np.style.display = "none"; }
+    }
+  });
+
+  /* ── التنبيهات الوميضية ── */
+  $$(".toast").forEach(function (t) {
+    setTimeout(function () { t.style.display = "none"; }, 4200);
+  });
+
+  /* ── تأكيد الحذف ── */
+  document.addEventListener("submit", function (e) {
+    var f = e.target;
+    if (f.hasAttribute("data-confirm") && !window.confirm(f.getAttribute("data-confirm"))) {
+      e.preventDefault();
+    }
+  });
+
+  /* ── جرس التنبيهات ── */
+  var unreadCount = 0;
+  function fmtTime(iso) { return iso ? iso.replace("T", " ").substring(0, 16) : ""; }
+  window.tfBell = function () {
+    var pop = $("#notifPop");
+    if (!pop) { return; }
+    pop.style.display = pop.style.display === "block" ? "none" : "block";
+    if (pop.style.display === "block") { fetchNotifications(true); }
+  };
+  function fetchNotifications(markVisible) {
+    fetch("/notifications").then(function (r) { return r.json(); }).then(function (data) {
+      unreadCount = data.unread || 0;
+      var badge = $("#bellDot");
+      if (badge) {
+        badge.style.display = unreadCount > 0 ? "grid" : "none";
+        badge.textContent = unreadCount > 99 ? "99+" : String(unreadCount);
+      }
+      var list = $("#notifList");
+      if (list && data.notifications && data.notifications.length) {
+        list.innerHTML = "";
+        data.notifications.forEach(function (n) {
+          var d = document.createElement("div");
+          d.className = "notif" + (n.read_at ? "" : " unread");
+          d.innerHTML = '<div class="ic">' + n.icon + '</div><div style="flex:1"><div class="tt">' + n.title +
+            '</div><div class="bd">' + n.body + '</div><div class="tm">' + fmtTime(n.created_at) +
+            '</div></div>' + (n.read_at ? "" : '<button class="btn btn-ghost btn-sm" onclick="tfReadOne(' + n.id + ')">قراءة</button>');
+          list.appendChild(d);
+        });
+      } else if (list) {
+        list.innerHTML = '<div class="empty" style="padding:32px 10px"><div class="ic">🔕</div>لا توجد تنبيهات</div>';
+      }
+      if (markVisible && unreadCount === 0) { pop.style.display = "none"; }
+    }).catch(function () {});
+  }
+  window.tfReadOne = function (id) {
+    fetch("/notifications/" + id + "/read", { method: "POST", headers: { "X-CSRF-Token": csrf() } }).then(function () { fetchNotifications(); });
+  };
+  window.tfReadAll = function () {
+    fetch("/notifications/read-all", { method: "POST", headers: { "X-CSRF-Token": csrf() } }).then(function () { fetchNotifications(); });
+  };
+  function pollNotifications() {
+    fetchNotifications();
+    setTimeout(pollNotifications, unreadCount > 0 ? 10000 : 30000);
+  }
+  if ($("#notifPop")) { setTimeout(pollNotifications, 1200); }
+
+  /* ── البحث الشامل ── */
+  function csrf() {
+    var m = document.querySelector('meta[name="csrf"]');
+    return m ? m.getAttribute("content") : "";
+  }
+  var palSel = -1;
+  window.tfPalette = function () {
+    var p = $("#palette");
+    if (!p) { return; }
+    p.style.display = "flex";
+    var inp = $("#palInp");
+    inp.value = "";
+    inp.focus();
+    $("#palRes").innerHTML = "";
+  };
+  document.addEventListener("keydown", function (e) {
+    if ((e.ctrlKey || e.metaKey) && (e.key === "k" || e.key === "K")) {
+      e.preventDefault();
+      tfPalette();
+    }
+  });
+  var palTimer = null;
+  document.addEventListener("input", function (e) {
+    if (e.target.id !== "palInp") { return; }
+    var q = e.target.value.trim();
+    var res = $("#palRes");
+    palSel = -1;
+    if (q.length < 2) { res.innerHTML = ""; return; }
+    clearTimeout(palTimer);
+    palTimer = setTimeout(function () {
+      fetch("/search?q=" + encodeURIComponent(q)).then(function (r) { return r.json(); }).then(function (data) {
+        res.innerHTML = "";
+        palSel = -1;
+        (data.results || []).forEach(function (it) {
+          var d = document.createElement("div");
+          d.className = "p-res";
+          d.innerHTML = '<span class="k">' + it.kind + '</span><span style="flex:1"><div class="t">' + it.title + '</div><div class="s">' + (it.subtitle || "") + '</div></span>';
+          d.onclick = function () { window.location = it.url; };
+          res.appendChild(d);
+        });
+        if (!res.children.length) {
+          res.innerHTML = '<div class="empty" style="padding:26px"><div class="ic">🔍</div>لا نتائج مطابقة</div>';
+        }
+      });
+    }, 200);
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" || e.target.id !== "palInp") { return; }
+    var items = $$("#palRes .p-res");
+    if (items.length) { items[Math.max(0, palSel)].click(); }
+  });
+  if ($("#palette")) {
+    $("#palette").addEventListener("click", function (e) {
+      if (e.target.id === "palette") { e.target.style.display = "none"; }
+    });
+  }
+
+  /* ── إضافة سريعة ── */
+  window.tfQuickAdd = function (mode) {
+    $$("[data-qa-mode]").forEach(function (el) {
+      el.style.display = el.getAttribute("data-qa-mode") === mode ? "none" : "";
+    });
+    var form = $("#quickAddForm");
+    form.reset();
+    var txType = $("#qaType");
+    if (txType) { txType.value = mode === "transfer" ? "expense" : mode; }
+    tfOpen("quickAddModal");
+  };
+
+  /* ── نص النسخ الاحتياطي ── */
+  window.tfExport = function () { window.location = "/data/export"; };
+  window.tfImportPick = function () { $("#importFile").click(); };
+  document.addEventListener("change", function (e) {
+    if (e.target.id !== "importFile") { return; }
+    var f = e.target.files[0];
+    if (!f || f.size > 10 * 1024 * 1024) { alert("الملف يجب أن يكون JSON بحجم أقصى 10MB"); return; }
+    var fr = new FileReader();
+    fr.onload = function () {
+      fetch("/data/import", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() }, body: fr.result })
+        .then(function (r) { return r.json(); })
+        .then(function (d) { alert(d.ok ? "تم استيراد النسخة الاحتياطية بنجاح" : "فشل الاستيراد: " + (d.error || "")); if (d.ok) { location.reload(); } });
+    };
+    fr.readAsText(f);
+  });
+
+  /* ── الوكيل الذكي ── */
+  window.tfAgentSend = function (convUuid) {
+    var ta = $("#agentInput");
+    var text = ta.value.trim();
+    if (!text) { return; }
+    var msgs = $("#agentMsgs");
+    var div = document.createElement("div");
+    div.className = "msg user";
+    div.textContent = text;
+    msgs.appendChild(div);
+    ta.value = "";
+    msgs.scrollTop = msgs.scrollHeight;
+    var thinking = document.createElement("div");
+    thinking.className = "msg bot";
+    thinking.id = "agentThinking";
+    thinking.innerHTML = '<span style="color:var(--t4)">يفكّر…</span>';
+    msgs.appendChild(thinking);
+    msgs.scrollTop = msgs.scrollHeight;
+    fetch("/agent/" + convUuid + "/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() },
+      body: JSON.stringify({ message: text })
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      thinking.remove();
+      if (d.error) {
+        var err = document.createElement("div");
+        err.className = "msg bot";
+        err.innerHTML = '<span style="color:var(--red)">' + d.error + "</span>";
+        msgs.appendChild(err);
+      } else if (d.reload) {
+        window.location = "/agent/" + convUuid;
+      }
+      msgs.scrollTop = msgs.scrollHeight;
+    }).catch(function () {
+      thinking.remove();
+      alert("تعذر الاتصال بالخادم");
+    });
+  };
+
+  /* ── المخططات: تلميح تفاعلي ── */
+  var tip = null;
+  document.addEventListener("mousemove", function (e) {
+    var pt = e.target.closest && e.target.closest("[data-tip]");
+    if (!pt) { if (tip) { tip.style.display = "none"; } return; }
+    if (!tip) {
+      tip = document.createElement("div");
+      tip.className = "chart-tip";
+      document.body.appendChild(tip);
+    }
+    tip.innerHTML = pt.getAttribute("data-tip");
+    tip.style.display = "block";
+    tip.style.right = (window.innerWidth - e.clientX + 14) + "px";
+    tip.style.top = (e.clientY - 14) + "px";
+  });
+
+  /* ── الإعدادات: الألوان ── */
+  window.tfPickColor = function (name, val) {
+    var cur = {};
+    try { cur = JSON.parse(localStorage.getItem("tf_custom_colors") || "{}"); } catch (x) {}
+    cur[name] = val;
+    localStorage.setItem("tf_custom_colors", JSON.stringify(cur));
+    tfApplyColors();
+  };
+  window.tfResetColors = function () {
+    localStorage.removeItem("tf_custom_colors");
+    tfApplyColors();
+  };
+  window.tfApplyColors = function () {
+    var cur = {};
+    try { cur = JSON.parse(localStorage.getItem("tf_custom_colors") || "{}"); } catch (x) {}
+    var map = { green: "--green", red: "--red", cyan: "--cyan", gold: "--gold" };
+    for (var k in map) { if (cur[k]) { document.documentElement.style.setProperty(map[k], cur[k]); } }
+  };
+
+  /* ── الجداول: فلترة تلقائية ── */
+  document.addEventListener("change", function (e) {
+    if (e.target.closest && e.target.closest("[data-autosubmit]")) {
+      e.target.closest("form").submit();
+    }
+  });
+
+  applyTheme();
+  applyPrivacy();
+  applySidebar();
+  window.tfApplyColors();
+})();
+"###

@@ -1,0 +1,209 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// المصادقة: تشفير كلمات المرور (PBKDF2-SHA256) + التسجيل + الدخول.
+// Authentication: PBKDF2-SHA256 password hashing, register, login.
+// ─────────────────────────────────────────────────────────────────────────────
+
+pub const PBKDF2_ITERATIONS: u32 = 60000
+
+/// تشفير كلمة مرور: "pbkdf2$sha256$iterations$salt_hex$hash_hex".
+pub fn hash_password(password: str) -> str
+    needs { crypto.Crypto, std.sys.Random }
+    fails { crypto.Error, std.os.Errno }
+{
+    let salt: std.Vec<u8> = std.sys.Random.bytes(16)?
+    let raw: std.Vec<u8> = std.bytes.of_str(password)
+    let dk: std.Vec<u8> = crypto.pbkdf2.sha256(raw, salt, PBKDF2_ITERATIONS, 32)?
+    let salt_hex: str = hex_encode(salt)
+    let dk_hex: str = hex_encode(dk)
+    let iters: str = "$PBKDF2_ITERATIONS"
+    "pbkdf2$$sha256$$$iters$$$salt_hex$$$dk_hex"
+}
+
+/// التحقق من كلمة مرور مقابل النص المخزن.
+pub fn verify_password(password: str, stored: str) -> bool needs { crypto.Crypto } fails { crypto.Error } {
+    let raw: std.Vec<u8> = std.bytes.of_str(password)
+    let parts: std.Vec<str> = stored.split("$$")
+    if parts.len() != 5 {
+        return false
+    }
+    let algo: str = parts.get(0) ?? ""
+    let iter_raw: str = parts.get(2) ?? ""
+    let salt_hex: str = parts.get(3) ?? ""
+    let hash_hex: str = parts.get(4) ?? ""
+    if algo != "pbkdf2" {
+        return false
+    }
+    let salt_len: u64 = salt_hex.len()
+    let hash_len: u64 = hash_hex.len()
+    let iterations: u32 = (std.num.parse_u64(iter_raw) ?? 0).to_u32()
+    let salt: std.Vec<u8> = hex_decode(salt_hex)
+    let expected: std.Vec<u8> = hex_decode(hash_hex)
+    let out_len: u64 = expected.len()
+    let dk: std.Vec<u8> = crypto.pbkdf2.sha256(raw, salt, iterations, out_len)?
+    dk == expected
+}
+
+/// ترميز بايتات إلى سداسي.
+pub fn hex_encode(b: std.Vec<u8>) -> str {
+    let out: str = ""
+    for i in 0..b.len() {
+        let v: u8 = b.get(i) ?? 0
+        let hi: u8 = v >> 4
+        let lo: u8 = v & 0x0F
+        out.push(hex_char(hi))
+        out.push(hex_char(lo))
+    }
+    out
+}
+
+fn hex_char(v: u8) -> str {
+    match v {
+        0 => "0"
+        1 => "1"
+        2 => "2"
+        3 => "3"
+        4 => "4"
+        5 => "5"
+        6 => "6"
+        7 => "7"
+        8 => "8"
+        9 => "9"
+        10 => "a"
+        11 => "b"
+        12 => "c"
+        13 => "d"
+        14 => "e"
+        _ => "f"
+    }
+}
+
+/// فك ترميز سداسي إلى بايتات (يتجاهل الأحرف غير السداسية).
+pub fn hex_decode(s: str) -> std.Vec<u8> {
+    let out: std.Vec<u8> = std.Vec.new()
+    let i: u64 = 0
+    while i + 1 < s.len() {
+        let hi: u8 = hex_val(s.byte(i))
+        let lo: u8 = hex_val(s.byte(i + 1))
+        if hi != 255 && lo != 255 {
+            out.push((hi << 4) | lo)
+        }
+        i += 2
+    }
+    out
+}
+
+fn hex_val(c: u8) -> u8 {
+    if c >= '0' && c <= '9' {
+        c - 48
+    } else if c >= 'a' && c <= 'f' {
+        c - 87
+    } else if c >= 'A' && c <= 'F' {
+        c - 55
+    } else {
+        255
+    }
+}
+
+/// أخطاء التسجيل/الدخول بالعربية كما في الأصل.
+@derive(Copy, std.Eq, std.Show)
+pub enum AuthError {
+    UsernameTaken,
+    EmailTaken,
+    EmailInvalid,
+    PasswordShort,
+    PasswordMismatch,
+    BadCredentials,
+    Inactive,
+    TooManyTries,
+}
+
+@derive(sql.Row)
+pub struct UserRow {
+    pub id: i64,
+    pub uuid: str,
+    pub username: str,
+    pub email: str,
+    pub password: str,
+    pub is_active: i64,
+}
+
+/// بيانات مستخدم للعرض.
+pub struct UserInfo {
+    pub id: i64,
+    pub uuid: str,
+    pub username: str,
+    pub email: str,
+}
+
+/// إنشاء مستخدم جديد (بعد التحقق من القواعد كما في الأصل).
+pub fn register_user(username: str, email: str, password: str, password_confirm: str)
+    needs { sql.Db, crypto.Crypto, std.sys.Clock, std.sys.Random }
+    fails { sql.Error, crypto.Error, std.os.Errno, AuthError }
+{
+    let clean_name: str = username.trim()
+    if clean_name.len() < 3 {
+        fail .UsernameTaken
+    }
+    let email_lc: str = email.trim()
+    if !valid_email(email_lc) {
+        fail .EmailInvalid
+    }
+    if password.len() < 8 {
+        fail .PasswordShort
+    }
+    if password != password_confirm {
+        fail .PasswordMismatch
+    }
+    let name_taken: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM users WHERE username = ? AND deleted_at IS NULL", [sql.text(clean_name)])?
+    if name_taken > 0 {
+        fail .UsernameTaken
+    }
+    let email_taken: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM users WHERE email = ? AND deleted_at IS NULL", [sql.text(email_lc)])?
+    if email_taken > 0 {
+        fail .EmailTaken
+    }
+    let hash: str = hash_password(password)?
+    let uuid: str = uuid_v4()?
+    let stamp: str = now_stamp()
+    let _ = sql.exec("INSERT INTO users(uuid, username, email, password, role, currency, locale, timezone, is_active, created_at, updated_at) VALUES(?, ?, ?, ?, 'user', 'MAD', 'ar-MA', 'Africa/Casablanca', 1, ?, ?)", [sql.text(uuid), sql.text(clean_name), sql.text(email_lc), sql.text(hash), sql.text(stamp), sql.text(stamp)])?
+    let _ = sql.exec("UPDATE users SET last_login_at = ? WHERE email = ?", [sql.text(stamp), sql.text(email_lc)])?
+}
+
+/// محاولة تسجيل الدخول بالبريد + كلمة المرور.
+pub fn login_user(email: str, password: str)
+    needs { sql.Db, crypto.Crypto, std.sys.Clock }
+    fails { sql.Error, crypto.Error, AuthError }
+{
+    let clean_email: str = email.trim()
+    let row: Option<UserRow> = sql.query_opt<UserRow>("SELECT id, uuid, username, email, password, is_active FROM users WHERE email = ? AND deleted_at IS NULL", [sql.text(clean_email)])?
+    let .Some(user) = row else {
+        // احسب تجزئة وهمية للحفاظ على زمن استجابة مشابه
+        let _ = crypto.pbkdf2.sha256("x", "0000000000000000", 1000, 32)?
+        fail .BadCredentials
+    }
+    if user.is_active == 0 {
+        fail .Inactive
+    }
+    let user_id: i64 = user.id
+    if !verify_password(password, user.password)? {
+        fail .BadCredentials
+    }
+    let stamp: str = now_stamp()
+    let _ = sql.exec("UPDATE users SET last_login_at = ? WHERE id = ?", [sql.text(stamp), sql.int(user_id)])?
+}
+
+/// بيانات المستخدم الحالي.
+pub fn user_by_id(user_id: i64) -> Option<UserInfo> needs { sql.Db } fails { sql.Error } {
+    let row: Option<UserRow> = sql.query_opt<UserRow>("SELECT id, uuid, username, email, password, is_active FROM users WHERE id = ? AND deleted_at IS NULL", [sql.int(user_id)])?
+    match row {
+        .None => .None
+        .Some(u) => .Some(UserInfo {
+            id: u.id,
+            uuid: u.uuid,
+            username: u.username,
+            email: u.email,
+        })
+    }
+}

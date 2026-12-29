@@ -1,0 +1,123 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// لوحة التحكم — تُبنى بالكامل في مهمة لاحقة؛ هذه النسخة الأولية بالبطاقات الأساسية.
+// Dashboard — full charts arrive in the dashboard task; this scaffold keeps
+// the KPI cards + recent transactions faithful to the original layout.
+// ─────────────────────────────────────────────────────────────────────────────
+
+pub fn page_dashboard(q: str, ctx: Ctx) -> http.Response
+    needs { sql.Db, std.sys.Clock }
+    fails { sql.Error }
+{
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let stats: NavStats = nav_stats(user.id)?
+    let year: i32 = now_year()
+    let mon: str = p2(now_month())
+    let month_start: str = "$year-$mon-01"
+    let uid: i64 = user.id
+    let expense: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE user_id = ? AND type = 'expense' AND deleted_at IS NULL AND transaction_date >= ?", [sql.int(uid), sql.text(month_start)])?
+    let income: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE user_id = ? AND type = 'income' AND deleted_at IS NULL AND transaction_date >= ?", [sql.int(uid), sql.text(month_start)])?
+    let net: i64 = income - expense
+    let content: str = build_dashboard(user, stats, income, expense, net)?
+    let csrf: str = match ctx.session {
+        .Some(s) => s.csrf_token
+        .None => ""
+    }
+    let (flash, flash_type): (str, str) = match ctx.session {
+        .Some(s) => (s.flash.clone(), s.flash_type.clone())
+        .None => ("", "")
+    }
+    let page: str = app_shell("/dashboard", "لوحة التحكم", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)
+    html_response(200, page)
+}
+
+fn build_dashboard(user: UserInfo, stats: NavStats, income: i64, expense: i64, net: i64) -> str
+    needs { sql.Db }
+    fails { sql.Error }
+{
+    let expense_txt: str = fmt_mad(expense)
+    let income_txt: str = fmt_mad(income)
+    let net_txt: str = fmt_mad(net)
+    let net_cls: str = if net >= 0 { "amount pos" } else { "amount neg" }
+    let wealth_txt: str = fmt_mad(stats.net_worth_cents)
+    let s: str = page_head("لوحة التحكم", "نظرة شاملة على شهر $(ar_month_short(now_month())) $(now_year())", "")
+    s.push("<div class=\"grid g4\" style=\"margin-bottom:18px\">\n<div class=\"card\"><div class=\"kpi-lbl\">مصاريف الشهر</div><div class=\"kpi-val amount neg priv\">$expense_txt</div><div class=\"kpi-lbl\">د.م.</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">مداخيل الشهر</div><div class=\"kpi-val amount pos priv\">$income_txt</div><div class=\"kpi-lbl\">د.م.</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">الصافي</div><div class=\"kpi-val $net_cls priv\">$net_txt</div><div class=\"kpi-lbl\">د.م.</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">إجمالي الثروة</div><div class=\"kpi-val amount priv\">$wealth_txt</div><div class=\"kpi-lbl\">د.م. · ${stats.accounts} حسابات</div></div>\n</div>\n")
+    // آخر المعاملات (آخر 8)
+    let rows: std.Vec<TxListRow> = recent_transactions(user.id, 8)?
+    if rows.len() == 0 {
+        let empty_html: str = empty_state("🧾", "لا معاملات بعد — أضف أول معاملة من صفحة المعاملات")
+        s.push("<div class=\"card\">$empty_html</div>")
+    } else {
+        let receipt_ic: str = icon("receipt")
+        s.push("<div class=\"card\"><div class=\"card-h\"><div class=\"card-t\">$receipt_ic آخر المعاملات</div><a class=\"btn btn-sm\" href=\"/transactions\">عرض الكل</a></div>\n<div style=\"overflow-x:auto\"><table class=\"tbl\"><thead><tr><th>الوصف</th><th>التصنيف</th><th>الحساب</th><th>التاريخ</th><th>المبلغ</th></tr></thead><tbody>\n")
+        for i in 0..rows.len() {
+            let r: TxListRow = rows.get(i) ?? TxListRow {
+                id: 0, uuid: "", description: "", type: "expense", amount_cents: 0, transaction_date: "", payment_method: "cash", category_name: "", category_color: "", account_name: "",
+            }
+            let desc: str = if r.description.len() > 0 { esc(r.description) } else { "معاملة" }
+            let amount_cls: str = if r.type == "income" { "amount pos" } else { "amount neg" }
+            let amount_txt: str = fmt_mad(r.amount_cents)
+            let cat_name: str = esc(r.category_name)
+            let cat_color: str = r.category_color
+            let acc_name: str = esc(r.account_name)
+            let tx_date: str = r.transaction_date
+            s.push("<tr><td>$desc</td><td><span class=\"cat-dot\" style=\"background:$cat_color\"></span> $cat_name</td><td>$acc_name</td><td class=\"mono\" style=\"color:var(--t3)\">$tx_date</td><td class=\"$amount_cls priv\">$amount_txt</td></tr>\n")
+        }
+        s.push("</tbody></table></div></div>\n")
+    }
+    s
+}
+
+/// صف معاملة لقوائم العرض (بوصلة التصنيف والحساب).
+pub struct TxListRow {
+    pub id: i64,
+    pub uuid: str,
+    pub description: str,
+    pub type: str,
+    pub amount_cents: i64,
+    pub transaction_date: str,
+    pub payment_method: str,
+    pub category_name: str,
+    pub category_color: str,
+    pub account_name: str,
+}
+
+pub fn recent_transactions(user_id: i64, limit: i64) -> std.Vec<TxListRow> needs { sql.Db } fails { sql.Error } {
+    let rows: std.Vec<TxJoinRow> = sql.query_as<TxJoinRow>("SELECT t.id AS id, t.uuid AS uuid, COALESCE(t.description, '') AS description, t.type AS type, t.amount_cents AS amount_cents, t.transaction_date AS transaction_date, t.payment_method AS payment_method, COALESCE(c.name, 'غير مصنف') AS category_name, COALESCE(c.color_hex, '#5c7269') AS category_color, a.name AS account_name FROM transactions t LEFT JOIN categories c ON t.category_id = c.id JOIN accounts a ON t.account_id = a.id WHERE t.user_id = ? AND t.deleted_at IS NULL ORDER BY t.transaction_date DESC, t.id DESC LIMIT ?", [sql.int(user_id), sql.int(limit)])?
+    let out: std.Vec<TxListRow> = std.Vec.new()
+    for i in 0..rows.len() {
+        let r: TxJoinRow = rows.get(i) ?? TxJoinRow {
+            id: 0, uuid: "", description: "", type: "expense", amount_cents: 0, transaction_date: "", payment_method: "cash", category_name: "", category_color: "", account_name: "",
+        }
+        out.push(TxListRow {
+            id: r.id,
+            uuid: r.uuid,
+            description: r.description,
+            type: r.type,
+            amount_cents: r.amount_cents,
+            transaction_date: r.transaction_date,
+            payment_method: r.payment_method,
+            category_name: r.category_name,
+            category_color: r.category_color,
+            account_name: r.account_name,
+        })
+    }
+    out
+}
+
+@derive(sql.Row)
+pub struct TxJoinRow {
+    pub id: i64,
+    pub uuid: str,
+    pub description: str,
+    pub type: str,
+    pub amount_cents: i64,
+    pub transaction_date: str,
+    pub payment_method: str,
+    pub category_name: str,
+    pub category_color: str,
+    pub account_name: str,
+}

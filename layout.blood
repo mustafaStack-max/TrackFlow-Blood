@@ -1,0 +1,194 @@
+namespace trackflow
+
+// ─────────────────────────────────────────────────────────────────────────────
+// تخطيط HTML: الهيكل الكامل (شريط جانبي + رأس + محتوى) وصفحات الضيوف.
+// HTML layout: app shell (sidebar, topbar, content) and guest/auth shells.
+// الأيقونات والبنية مطابقة للأصل (Sidebar.jsx).
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// تهريب HTML للقيم غير الموثوقة.
+pub fn esc(s: str) -> str {
+    if !s.contains("&") && !s.contains("<") && !s.contains(">") && !s.contains("\"") && !s.contains("'") {
+        return s.clone()
+    }
+    let out: str = ""
+    for i in 0..s.len() {
+        match s.byte(i) {
+            38 => out.push("&amp;")
+            60 => out.push("&lt;")
+            62 => out.push("&gt;")
+            34 => out.push("&quot;")
+            39 => out.push("&#39;")
+            c => std.text.push_u64(mut out, c.to_u64())
+        }
+    }
+    out
+}
+
+/// أيقونات SVG كما في الأصل.
+pub fn icon(name: str) -> str {
+    match name {
+        "grid" => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><rect x=\"3\" y=\"3\" width=\"6\" height=\"8\" rx=\"0.5\"/><rect x=\"11\" y=\"3\" width=\"6\" height=\"4\" rx=\"0.5\"/><rect x=\"11\" y=\"9\" width=\"6\" height=\"8\" rx=\"0.5\"/><rect x=\"3\" y=\"13\" width=\"6\" height=\"4\" rx=\"0.5\"/></svg>"
+        "receipt" => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M5 2v16l2.5-1.5L10 18l2.5-1.5L15 18V2l-2.5 1.5L10 2 7.5 3.5 5 2z\" stroke-linejoin=\"round\"/><path d=\"M8 7h4M8 10.5h4\" stroke-linecap=\"round\"/></svg>"
+        "swap" => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\"><path d=\"M3 7h12l-3-3M17 13H5l3 3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+        "wallet" => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><rect x=\"2\" y=\"5\" width=\"16\" height=\"11\" rx=\"1\"/><path d=\"M2 8.5h16\"/><circle cx=\"14.5\" cy=\"12\" r=\"1\" fill=\"currentColor\" stroke=\"none\"/></svg>"
+        "chart" => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M3 17V9M8 17V4M13 17v-6M18 17V7\" stroke-linecap=\"round\"/></svg>"
+        "card" => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><rect x=\"2\" y=\"4\" width=\"16\" height=\"12\" rx=\"1\"/><path d=\"M2 8h16M5 12.5h4\" stroke-linecap=\"round\"/></svg>"
+        "target" => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><circle cx=\"10\" cy=\"10\" r=\"7.5\"/><circle cx=\"10\" cy=\"10\" r=\"4\"/><circle cx=\"10\" cy=\"10\" r=\"1\" fill=\"currentColor\" stroke=\"none\"/></svg>"
+        "repeat" => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M4 8a6.5 6.5 0 0 1 11.5-2M16 12a6.5 6.5 0 0 1-11.5 2\" stroke-linecap=\"round\"/><path d=\"M15.5 2.5v3.7h-3.7M4.5 17.5v-3.7h3.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+        "tag" => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M17.5 10.5l-7 7L3 10V3h7l7.5 7.5z\" stroke-linejoin=\"round\"/><circle cx=\"7\" cy=\"7\" r=\"1.2\" fill=\"currentColor\" stroke=\"none\"/></svg>"
+        "clock" => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><circle cx=\"10\" cy=\"10\" r=\"7.5\"/><path d=\"M10 6v4l2.5 2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+        "robot" => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><rect x=\"4\" y=\"6\" width=\"12\" height=\"10\" rx=\"1.5\"/><path d=\"M10 3v3M8 2h4\" stroke-linecap=\"round\"/><circle cx=\"7.5\" cy=\"10.5\" r=\"1\" fill=\"currentColor\" stroke=\"none\"/><circle cx=\"12.5\" cy=\"10.5\" r=\"1\" fill=\"currentColor\" stroke=\"none\"/><path d=\"M7 13.5h6\" stroke-linecap=\"round\"/><path d=\"M3 11h1M16 11h1\" stroke-linecap=\"round\"/></svg>"
+        "help" => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><circle cx=\"10\" cy=\"10\" r=\"7.5\"/><path d=\"M8 8a2 2 0 1 1 2.8 1.8c-.6.3-.8.7-.8 1.4\" stroke-linecap=\"round\"/><circle cx=\"10\" cy=\"13.8\" r=\"0.9\" fill=\"currentColor\" stroke=\"none\"/></svg>"
+        "search" => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><circle cx=\"9\" cy=\"9\" r=\"5.5\"/><path d=\"M13 13l4 4\" stroke-linecap=\"round\"/></svg>"
+        "bell" => "<svg width=\"18\" height=\"18\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M10 2.5a5 5 0 0 0-5 5c0 4-1.5 5.5-1.5 5.5h13s-1.5-1.5-1.5-5.5a5 5 0 0 0-5-5z\" stroke-linejoin=\"round\"/><path d=\"M8.5 15.5a1.7 1.7 0 0 0 3 0\" stroke-linecap=\"round\"/></svg>"
+        "plus" => "<svg width=\"18\" height=\"18\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M10 4v12M4 10h12\" stroke-linecap=\"round\"/></svg>"
+        "eye" => "<svg width=\"18\" height=\"18\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z\" stroke-linejoin=\"round\"/><circle cx=\"10\" cy=\"10\" r=\"2.5\"/></svg>"
+        "sun" => "<svg width=\"18\" height=\"18\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><circle cx=\"10\" cy=\"10\" r=\"3.5\"/><path d=\"M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M15.7 4.3l-1.4 1.4M5.7 14.3l-1.4 1.4\" stroke-linecap=\"round\"/></svg>"
+        "menu" => "<svg width=\"18\" height=\"18\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><path d=\"M3 5h14M3 10h14M3 15h14\" stroke-linecap=\"round\"/></svg>"
+        "collapse" => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\"><path d=\"M12 4l-6 6 6 6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+        "gear" => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><circle cx=\"10\" cy=\"10\" r=\"2.8\"/><path d=\"M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M15.3 4.7l-1.6 1.6M6.3 13.7l-1.6 1.6\" stroke-linecap=\"round\"/></svg>"
+        "user" => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><circle cx=\"10\" cy=\"7\" r=\"3.2\"/><path d=\"M3.5 17c.8-3 3.4-4.5 6.5-4.5s5.7 1.5 6.5 4.5\" stroke-linecap=\"round\"/></svg>"
+        "logout" => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M12 3H5v14h7M8.5 10H17M14.5 6.5L18 10l-3.5 3.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+        "money" => "<svg width=\"20\" height=\"20\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><rect x=\"2\" y=\"5\" width=\"16\" height=\"10\" rx=\"1.5\"/><circle cx=\"10\" cy=\"10\" r=\"2.2\"/><path d=\"M5.5 12.7v-5.4M14.5 12.7v-5.4\" stroke-linecap=\"round\"/></svg>"
+        "cart" => "<svg width=\"20\" height=\"20\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M3 4h2l2.2 9h9.3l1.5-6.5H6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><circle cx=\"8.5\" cy=\"16.5\" r=\"1.3\"/><circle cx=\"15\" cy=\"16.5\" r=\"1.3\"/></svg>"
+        "bus" => "<svg width=\"20\" height=\"20\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><rect x=\"3.5\" y=\"3.5\" width=\"13\" height=\"11\" rx=\"1.5\"/><path d=\"M3.5 10.5h13M6.5 14.5v2M13.5 14.5v2\"/><circle cx=\"7\" cy=\"12.5\" r=\"0.8\" fill=\"currentColor\" stroke=\"none\"/><circle cx=\"13\" cy=\"12.5\" r=\"0.8\" fill=\"currentColor\" stroke=\"none\"/></svg>"
+        "book" => "<svg width=\"20\" height=\"20\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M4 3.5h5.5c1 0 1.5.5 1.5 1.5v11.5s-.5-1-1.5-1H4z\" stroke-linejoin=\"round\"/><path d=\"M16 3.5h-5.5c-1 0-1.5.5-1.5 1.5v11.5s.5-1 1.5-1H16z\" stroke-linejoin=\"round\"/></svg>"
+        "heart" => "<svg width=\"20\" height=\"20\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M10 16.5s-7-4.3-7-9a3.8 3.8 0 0 1 7-2 3.8 3.8 0 0 1 7 2c0 4.7-7 9-7 9z\" stroke-linejoin=\"round\"/></svg>"
+        "game" => "<svg width=\"20\" height=\"20\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><rect x=\"2.5\" y=\"6.5\" width=\"15\" height=\"8\" rx=\"3.5\"/><path d=\"M7 8.8v3.4M5.3 10.5h3.4\" stroke-linecap=\"round\"/><circle cx=\"13.3\" cy=\"9.6\" r=\"0.9\" fill=\"currentColor\" stroke=\"none\"/><circle cx=\"15\" cy=\"11.6\" r=\"0.9\" fill=\"currentColor\" stroke=\"none\"/></svg>"
+        "shirt" => "<svg width=\"20\" height=\"20\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M6 3l4 2.2L14 3l3.5 2.5-1.8 3-1.2-.6V17H5.5V7.9l-1.2.6L2.5 5.5z\" stroke-linejoin=\"round\"/></svg>"
+        "coins" => "<svg width=\"20\" height=\"20\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><circle cx=\"10\" cy=\"10\" r=\"6.5\"/><path d=\"M10 6.8v6.4M12.6 8.2c-.5-.8-1.5-1.2-2.6-1.2-1.5 0-2.7.7-2.7 1.7s1.2 1.4 2.7 1.6c1.5.2 2.7.6 2.7 1.6s-1.2 1.7-2.7 1.7c-1.1 0-2.1-.4-2.6-1.2\"/></svg>"
+        "lightning" => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M11.5 2L4.5 11.5h4.5L8.5 18l7-9.5h-4.5z\" stroke-linejoin=\"round\"/></svg>"
+        "trend" => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M3 15l5-5 3 3 6-7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M13 6h4v4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+        "shield" => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M10 2l7 3v5c0 4-3 7-7 8-4-1-7-4-7-8V5z\" stroke-linejoin=\"round\"/><path d=\"M7.5 10l2 2 3.5-4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+        "fire" => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M10 2.5s1 2-1.5 4.5S6 11 6 12.5a4 4 0 0 0 8 0c0-2-1.5-3-1.5-3s.5 3-1.5 3-1-2-1-2-4-2.5-2-5.5 2-4.5 2-4.5z\" stroke-linejoin=\"round\"/></svg>"
+        "bank" => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M3 8l7-5 7 5M4 8v8M16 8v8M8 8v8M12 8v8M2.5 16.5h15\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+        _ => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><circle cx=\"10\" cy=\"10\" r=\"7\"/><circle cx=\"10\" cy=\"10\" r=\"1.5\" fill=\"currentColor\" stroke=\"none\"/></svg>"
+    }
+}
+
+/// رأس صفحة كامل مع الخطوط والثيم ورمز CSRF.
+pub fn head_html(title: str, csrf: str) -> str {
+    let t: str = esc(title)
+    "<!doctype html>\n<html lang=\"ar\" dir=\"rtl\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"csrf\" content=\"$csrf\">\n<title>$t — TrackFlow</title>\n<link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">\n<link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>\n<link href=\"https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap\" rel=\"stylesheet\">\n<link rel=\"stylesheet\" href=\"/assets/app.css\">\n</head>\n<body>\n"
+}
+
+pub fn scripts_html() -> str {
+    "<script src=\"/assets/app.js\" defer></script>\n</body>\n</html>"
+}
+
+/// عنصر تنقل في الشريط الجانبي.
+fn nav_item(href: str, label: str, icon_name: str, active: str, badge: str) -> str {
+    let cls: str = if href == active { "nav-item active" } else { "nav-item" }
+    let ic: str = icon(icon_name)
+    let badge_html: str = if badge.len() > 0 { "<span class=\"nav-badge\">$badge</span>" } else { "" }
+    "<a class=\"$cls\" href=\"$href\">$ic<span class=\"nav-label\">$label</span>$badge_html</a>"
+}
+
+fn initials_of(name: str) -> str {
+    if name.len() == 0 {
+        return "U"
+    }
+    let i: u64 = 1
+    while i < name.len() && !name.is_char_boundary(i) {
+        i += 1
+    }
+    name[0..i]
+}
+
+fn count_badge(n: i64) -> str {
+    if n > 0 { "$n" } else { "" }
+}
+
+fn accounts_txt(n: i64) -> str {
+    if n == 0 { "لا حسابات" } else if n == 1 { "حساب واحد" } else if n == 2 { "حسابان" } else { "$n حسابات" }
+}
+
+/// الهيكل الكامل للصفحات الداخلية (الشريط الجانبي + الرأس + المحتوى).
+pub fn app_shell(active: str, title: str, user: UserInfo, net_worth_cents: i64, accounts_count: i64, tx_count: i64, csrf: str, flash: str, flash_type: str, content: str) -> str {
+    let flash_html: str = if flash.len() > 0 {
+        let cls: str = if flash_type == "err" { "toast err" } else { "toast" }
+        let f: str = esc(flash)
+        "<div class=\"$cls\" id=\"flashToast\">$f</div>"
+    } else {
+        ""
+    }
+    let initials: str = initials_of(user.username)
+    let username: str = esc(user.username)
+    let net_worth: str = fmt_mad(net_worth_cents)
+    let accounts_line: str = accounts_txt(accounts_count)
+    let s: str = head_html(title, csrf)
+    let clock_ic: str = icon("clock")
+    s.push("<div class=\"shell\">\n<aside class=\"side\">\n<div class=\"side-head\">\n<div class=\"logo-mark\">TF</div>\n<div class=\"t\">TrackFlow<small>BLOOD EDITION</small></div>\n</div>\n<nav class=\"side-nav\">\n<div class=\"side-group\">الرئيسية</div>\n")
+    s.push(nav_item("/dashboard", "لوحة التحكم", "grid", active, ""))
+    s.push(nav_item("/transactions", "المعاملات", "receipt", active, count_badge(tx_count)))
+    s.push(nav_item("/transfers", "التحويلات", "swap", active, ""))
+    s.push(nav_item("/accounts", "الحسابات", "wallet", active, count_badge(accounts_count)))
+    s.push("<div class=\"side-group\">الإدارة المالية</div>\n")
+    s.push(nav_item("/analytics", "التحليلات", "chart", active, ""))
+    s.push(nav_item("/budgets", "الميزانيات", "card", active, ""))
+    s.push(nav_item("/categories", "التصنيفات", "tag", active, ""))
+    s.push(nav_item("/goals", "الأهداف المالية", "target", active, ""))
+    s.push(nav_item("/recurring", "الالتزامات المتكررة", "repeat", active, ""))
+    s.push("<a class=\"nav-item\" style=\"opacity:.45;cursor:default\">$clock_ic<span class=\"nav-label\">سجل العمليات</span><span class=\"nav-badge soon\">قريباً</span></a>\n<div class=\"side-group\">الذكاء الاصطناعي</div>\n")
+    s.push(nav_item("/agent", "المساعد الذكي", "robot", active, ""))
+    s.push("</nav>\n<div class=\"side-foot\">\n<a class=\"foot-user\" href=\"/profile\">\n<div class=\"avatar\">$initials</div>\n<div class=\"meta\">\n<div class=\"n\">$username</div>\n<div class=\"w\"><span class=\"priv\">$net_worth</span> د.م. · $accounts_line</div>\n</div>\n</a>\n<div style=\"display:flex;gap:6px;padding:6px 4px\">\n")
+    let user_ic: str = icon("user")
+    let gear_ic: str = icon("gear")
+    let logout_ic: str = icon("logout")
+    s.push("<a class=\"icon-btn\" href=\"/profile\" title=\"الملف الشخصي\">$user_ic</a>\n<a class=\"icon-btn\" href=\"/settings\" title=\"الإعدادات\">$gear_ic</a>\n<form method=\"POST\" action=\"/logout\" style=\"flex:0\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<button class=\"icon-btn\" type=\"submit\" title=\"تسجيل الخروج\">$logout_ic</button>\n</form>\n</div>\n</div>\n</aside>\n<main class=\"content\">\n<div class=\"topbar\">\n")
+    let menu_ic: str = icon("menu")
+    let search_ic: str = icon("search")
+    let bell_ic: str = icon("bell")
+    let plus_ic: str = icon("plus")
+    let sun_ic: str = icon("sun")
+    let eye_ic: str = icon("eye")
+    let collapse_ic: str = icon("collapse")
+    s.push("<button class=\"icon-btn tb-burger\" onclick=\"tfToggleSidebar()\" title=\"القائمة\">$menu_ic</button>\n<div class=\"tb-search\" onclick=\"tfPalette()\">$search_ic<span>ابحث في كل شيء…</span><kbd>Ctrl K</kbd></div>\n<div class=\"tb-actions\">\n<button class=\"icon-btn\" onclick=\"tfPalette()\" title=\"بحث\">$search_ic</button>\n<div style=\"position:relative\">\n<button class=\"icon-btn\" onclick=\"tfBell()\" title=\"التنبيهات\">$bell_ic<span class=\"dot\" id=\"bellDot\" style=\"display:none\"></span></button>\n<div class=\"notif-pop\" id=\"notifPop\" style=\"display:none\">\n<div style=\"display:flex;justify-content:space-between;align-items:center;padding:6px 10px\">\n<strong style=\"font-size:.85rem\">التنبيهات</strong>\n<button class=\"btn btn-ghost btn-sm\" onclick=\"tfReadAll()\">قراءة الكل</button>\n</div>\n<div id=\"notifList\"></div>\n</div>\n</div>\n<button class=\"icon-btn tb-add\" onclick=\"tfQuickAdd('expense')\" title=\"إضافة سريعة\">$plus_ic</button>\n<button class=\"icon-btn\" onclick=\"tfToggleTheme()\" title=\"تبديل الثيم\">$sun_ic</button>\n<button class=\"icon-btn\" onclick=\"tfTogglePrivacy()\" data-privacy-btn title=\"إظهار/إخفاء المبالغ\">$eye_ic</button>\n<button class=\"icon-btn\" onclick=\"tfToggleSidebar()\" title=\"تصغير الشريط\">$collapse_ic</button>\n</div>\n</div>\n<div class=\"page\">\n")
+    s.push(content)
+    s.push("</div>\n</main>\n</div>\n<div class=\"palette-wrap\" id=\"palette\" style=\"display:none\">\n<div class=\"palette\">\n<div class=\"palette-in\">$search_ic<input id=\"palInp\" placeholder=\"ابحث: معاملات، حسابات، تصنيفات، أهداف…\" autocomplete=\"off\"></div>\n<div class=\"palette-res\" id=\"palRes\"></div>\n</div>\n</div>\n")
+    s.push(flash_html)
+    s.push("<div class=\"overlay\" id=\"quickAddModal\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>إضافة سريعة</h3><button class=\"x-btn\" onclick=\"tfClose('quickAddModal')\">✕</button></div><div id=\"quickAddBody\" class=\"empty\"><div class=\"ic\">⚡</div>الإضافة السريعة تعمل من صفحة المعاملات</div></div></div>\n")
+    s.push(scripts_html())
+    s
+}
+
+/// هيكل صفحات الضيوف (الدخول/التسجيل).
+pub fn auth_shell(title: str, content: str) -> str {
+    let s: str = head_html(title, "")
+    s.push("<div class=\"auth-body\">\n<div class=\"auth-card\">\n<div class=\"auth-logo\"><div class=\"logo-mark\">TF</div><div class=\"t\">TrackFlow</div></div>\n<div class=\"auth-sub\">أموالك بوضوحٍ تام، وقراراتك بثقةٍ كاملة</div>\n")
+    s.push(content)
+    s.push("</div>\n</div>\n")
+    s.push(scripts_html())
+    s
+}
+
+/// رأس صفحة داخلية.
+pub fn page_head(title: str, sub: str, actions_html: str) -> str {
+    let t: str = esc(title)
+    let sb: str = esc(sub)
+    "<div class=\"page-head\"><div><div class=\"page-title\">$t</div><div class=\"page-sub\">$sb</div></div><div style=\"display:flex;gap:10px;flex-wrap:wrap\">$actions_html</div></div>"
+}
+
+/// حقل نموذج واحد.
+pub fn field(label: str, name: str, ftype: str, value: str, placeholder: str, error: str) -> str {
+    let err_html: str = if error.len() > 0 {
+        let e: str = esc(error)
+        "<div class=\"err\">$e</div>"
+    } else {
+        ""
+    }
+    let val_attr: str = if value.len() > 0 {
+        let v: str = esc(value)
+        " value=\"$v\""
+    } else {
+        ""
+    }
+    let ph: str = esc(placeholder)
+    "<div class=\"field\"><label>//$label</label><input type=\"$ftype\" name=\"$name\"$val_attr placeholder=\"$ph\" required>$err_html</div>"
+}
+
+/// بطاقة فارغة (لا بيانات).
+pub fn empty_state(icon_emoji: str, msg: str) -> str {
+    "<div class=\"empty\"><div class=\"ic\">$icon_emoji</div>$msg</div>"
+}
