@@ -151,7 +151,7 @@ fn build_recurring_page(rules: std.Vec<RuleRow>, inbox: std.Vec<OccurrenceRow>, 
     }
     // القواعد
     if rules.len() == 0 {
-        let emp: str = empty_state("🔁", "لا التزامات متكررة — أضف راتباً أو فاتورة دورية")
+        let emp: str = empty_state("", "لا توجد التزامات مثبتة — كراء المنزل أول مثال")
         s.push("<div class=\"card\">$emp</div>")
     } else {
         let repeat_ic: str = icon("repeat")

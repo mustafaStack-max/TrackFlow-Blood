@@ -282,7 +282,7 @@ fn message_row(m: MsgRow) -> str {
         md_to_html(m.content)
     }
     let content_clone: str = esc(m.content)
-    s.push("<div class=\"msg-body md\" style=\"$bubble_border;padding:12px 16px;width:100%;border-radius:6px\">$content_html</div>\n")
+    s.push("<div class=\"msg-body md\" style=\"$bubble_border;padding:12px 16px;width:100%;border-radius:0\">$content_html</div>\n")
     // مسار الأدوات
     if !is_user {
         let trail: str = tool_trail(m.tool_calls)
@@ -464,7 +464,7 @@ fn tool_trail(tool_calls_json: str) -> str {
     if n == 0 {
         return ""
     }
-    let s: str = "<details style=\"border:1px solid var(--b);background:var(--card);border-radius:6px\">\n<summary class=\"mono\" style=\"padding:4px 10px;font-size:.55rem;letter-spacing:1px;color:var(--t4);cursor:pointer\">$n TOOL"
+    let s: str = "<details style=\"border:1px solid var(--b);background:var(--card);border-radius:0\">\n<summary class=\"mono\" style=\"padding:4px 10px;font-size:.55rem;letter-spacing:1px;color:var(--t4);cursor:pointer\">$n TOOL"
     if n > 1 {
         s.push("S")
     }
@@ -501,7 +501,7 @@ fn action_meta(action_type: str) -> (str, str) {
 fn pending_action_card(a: PendingRow, csrf: str) -> str {
     let (meta_icon, meta_label): (str, str) = action_meta(a.action_type)
     let impact: std.json.Value = std.json.Value.parse(a.impact_json) catch { std.json.Bad { .. } => std.json.Value.Null }
-    let s: str = "<div class=\"action-card\" style=\"flex-shrink:0;overflow:hidden;border:1px solid rgba(255,193,7,.4);background:linear-gradient(160deg, rgba(255,193,7,.06), var(--card2) 45%);border-radius:6px\">\n<div style=\"height:2px;background:linear-gradient(to right, transparent, var(--amber), transparent)\"></div>\n<div style=\"padding:16px;display:flex;flex-direction:column;gap:12px\">\n"
+    let s: str = "<div class=\"action-card\" style=\"flex-shrink:0;overflow:hidden;border:1px solid rgba(255,193,7,.4);background:linear-gradient(160deg, rgba(255,193,7,.06), var(--card2) 45%);border-radius:0\">\n<div style=\"height:2px;background:linear-gradient(to right, transparent, var(--amber), transparent)\"></div>\n<div style=\"padding:16px;display:flex;flex-direction:column;gap:12px\">\n"
     s.push("<div style=\"display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px\">\n<div style=\"display:flex;align-items:center;gap:10px\"><span style=\"width:36px;height:36px;display:flex;align-items:center;justify-content:center;border:1px solid rgba(255,193,7,.4);background:rgba(255,193,7,.1)\">$meta_icon</span>\n<div>\n<div class=\"ar\" style=\"display:flex;align-items:center;gap:6px;font-size:.78rem;font-weight:700;color:var(--amber)\">🛡 خطة عمل بانتظار موافقتك</div>\n<div class=\"ar\" style=\"font-size:.62rem;color:var(--t3);margin-top:2px\">$meta_label</div>\n</div></div>\n<span class=\"mono pending-countdown\" data-expires=\"${a.expires_at.clone()}\">⏱ <span class=\"cd-val\">…</span></span>\n</div>\n")
     // تفاصيل الأثر حسب النوع
     s.push(impact_details(a, impact))

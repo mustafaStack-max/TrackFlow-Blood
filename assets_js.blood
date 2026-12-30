@@ -85,9 +85,10 @@ pub const APP_JS: str = r###"(function () {
     }
   });
 
-  /* ── التنبيهات الوميضية ── */
-  $$(".toast").forEach(function (t) {
-    setTimeout(function () { t.style.display = "none"; }, 4200);
+  /* ── بطاقة التنبيه العلوية ── */
+  $$(".toastcard").forEach(function (tc) {
+    var dur = parseInt(tc.getAttribute("data-dur") || "4200", 10);
+    setTimeout(function () { if (tc && tc.parentNode) { tc.remove(); } }, dur);
   });
 
   /* ── تأكيد الحذف ── */
