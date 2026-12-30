@@ -26,8 +26,15 @@ pub fn main() -> u8 {
                 }
                 provide { http.ClientFetch(fetch_cfg) } {
                 provide { TrackApp } {
-                    std.sys.Stdio.eprintln("TrackFlow (Blood) يعمل الآن — http://127.0.0.1:$port_num")
-                    http.serve(port_num.to_u16())?
+                    // ربط الواجهة: 127.0.0.1 افتراضياً، أو TRACKFLOW_HOST=0.0.0.0 لكل الواجهات (المعاينة)
+                    let host: str = std.sys.Env.var("TRACKFLOW_HOST") ?? "127.0.0.1"
+                    let opts: http.ServeOptions = if host == "0.0.0.0" {
+                        http.ServeOptions { addr: http.ANY_ADDR, ..http.ServeOptions {} }
+                    } else {
+                        http.ServeOptions {}
+                    }
+                    std.sys.Stdio.eprintln("TrackFlow (Blood) يعمل الآن — http://$host:$port_num")
+                    http.serve_with(port_num.to_u16(), opts, |_ms: u64| -> http.TickAction { http.TickAction.Continue })?
                     0u8
                 }
                 }
