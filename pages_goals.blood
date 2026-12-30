@@ -396,7 +396,7 @@ pub fn handle_goal_contribute(req: http.Request, ctx: Ctx) -> http.Response need
 
 fn goal_by_uuid(user_id: i64, uuid: str) -> Option<GoalRow> needs { sql.Db } fails { sql.Error } {
     sql.query_opt<GoalRow>(
-        "SELECT id, uuid, name, target_amount_cents, saved_amount_cents, deadline, color_hex, completed_at FROM financial_goals WHERE uuid = ? AND user_id = ? AND deleted_at IS NULL",
+        "SELECT id, uuid, name, target_amount_cents, saved_amount_cents, deadline, color_hex, completed_at, COALESCE(account_id, 0) AS account_id FROM financial_goals WHERE uuid = ? AND user_id = ? AND deleted_at IS NULL",
         [sql.text(uuid), sql.int(user_id)],
     )?
 }
