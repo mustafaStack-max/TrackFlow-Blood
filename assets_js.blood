@@ -212,712 +212,86 @@ pub const APP_JS: str = r###"(function () {
   }
   if ($("#notifPop")) { setTimeout(pollNotifications, 1200); }
 
-  /* ── البحث الشامل ── */
+  /* ── البحث الشامل (Ctrl+K) — مثل useGlobalSearch + AuthenticatedLayout ── */
   function csrf() {
     var m = document.querySelector('meta[name="csrf"]');
     return m ? m.getAttribute("content") : "";
   }
-  var palSel = -1;
+  var palQuick = null;
+  var palSeq = 0;
+  var palTimer = null;
   window.tfPalette = function () {
     var p = $("#palette");
     if (!p) { return; }
     p.style.display = "flex";
     var inp = $("#palInp");
     inp.value = "";
+    tfPaletteReset();
     inp.focus();
-    $("#palRes").innerHTML = "";
   };
+  window.tfPaletteClose = function () {
+    var p = $("#palette");
+    if (p) { p.style.display = "none"; }
+  };
+  function tfPaletteReset() {
+    var res = $("#palRes");
+    if (!res) { return; }
+    if (palQuick) { res.innerHTML = palQuick; }
+    var ld = $("#palLoading");
+    if (ld) { ld.style.display = "none"; }
+  }
   document.addEventListener("keydown", function (e) {
     if ((e.ctrlKey || e.metaKey) && (e.key === "k" || e.key === "K")) {
       e.preventDefault();
       tfPalette();
     }
+    if (e.key === "Escape") {
+      var p = $("#palette");
+      if (p && p.style.display !== "none") { tfPaletteClose(); }
+    }
   });
-  var palTimer = null;
   document.addEventListener("input", function (e) {
     if (e.target.id !== "palInp") { return; }
     var q = e.target.value.trim();
     var res = $("#palRes");
-    palSel = -1;
-    if (q.length < 2) { res.innerHTML = ""; return; }
+    var ld = $("#palLoading");
+    if (q.length < 2) { tfPaletteReset(); return; }
+    if (!palQuick) { palQuick = res.innerHTML; }
+    res.innerHTML = '<div class="ar" style="padding:24px;text-align:center;font-size:.72rem;color:var(--t4)">جارٍ البحث...</div>';
+    if (ld) { ld.style.display = "inline"; }
     clearTimeout(palTimer);
+    var seq = ++palSeq;
     palTimer = setTimeout(function () {
       fetch("/search?q=" + encodeURIComponent(q)).then(function (r) { return r.json(); }).then(function (data) {
+        if (seq !== palSeq) { return; }
+        if (ld) { ld.style.display = "none"; }
+        var items = (data && data.results) || [];
+        if (!items.length) {
+          res.innerHTML = '<div class="ar" style="padding:24px;text-align:center;font-size:.72rem;color:var(--t4)">لا نتائج مطابقة لـ«' + e.target.value.trim() + '».</div>';
+          return;
+        }
         res.innerHTML = "";
-        palSel = -1;
-        (data.results || []).forEach(function (it) {
-          var d = document.createElement("div");
+        items.forEach(function (it) {
+          var d = document.createElement("a");
+          d.href = it.url;
           d.className = "p-res";
-          d.innerHTML = '<span class="k">' + it.kind + '</span><span style="flex:1"><div class="t">' + it.title + '</div><div class="s">' + (it.subtitle || "") + '</div></span>';
-          d.onclick = function () { window.location = it.url; };
+          d.onclick = function () { tfPaletteClose(); };
+          d.innerHTML = '<span style="min-width:0;flex:1"><span class="ar p-t">' + it.title + '</span><span class="mono p-s">' + (it.subtitle || "") + (it.date ? " · " + it.date : "") + '</span></span>' +
+            '<span class="mono p-k">' + it.kind + '</span>';
           res.appendChild(d);
         });
-        if (!res.children.length) {
-          res.innerHTML = '<div class="empty" style="padding:26px"><div class="ic">🔍</div>لا نتائج مطابقة</div>';
-        }
+      }).catch(function () {
+        if (seq !== palSeq) { return; }
+        if (ld) { ld.style.display = "none"; }
+        res.innerHTML = '<div class="ar" style="padding:24px;text-align:center;font-size:.72rem;color:var(--red)">تعذر البحث — تحقق من الاتصال ثم أعد المحاولة.</div>';
       });
     }, 200);
   });
-  document.addEventListener("keydown", function (e) {
-    if (e.key !== "Enter" || e.target.id !== "palInp") { return; }
-    var items = $$("#palRes .p-res");
-    if (items.length) { items[Math.max(0, palSel)].click(); }
-  });
   if ($("#palette")) {
-    $("#palette").addEventListener("click", function (e) {
-      if (e.target.id === "palette") { e.target.style.display = "none"; }
+    $("#palette").addEventListener("mousedown", function (e) {
+      if (e.target.id === "palette") { tfPaletteClose(); }
     });
   }
-
-  /* ── نماذج الضيوف: عين كلمة المرور + القوة + التطابق + تذكرني ── */
-  window.tfTogglePass = function (id, btn) {
-    var inp = document.getElementById(id);
-    if (!inp) { return; }
-    inp.type = inp.type === "password" ? "text" : "password";
-    if (btn) { btn.classList.toggle("on", inp.type === "text"); }
-  };
-  window.tfPwStrength = function () {
-    var inp = document.getElementById("regPass");
-    var box = document.getElementById("pwStrength");
-    if (!inp || !box) { return; }
-    var v = inp.value || "";
-    if (!v) { box.style.display = "none"; return; }
-    var rules = [/.{8,}/, /[A-Z\u0621-\u064A]/, /\d/, /[^\W_]/];
-    var score = 0;
-    rules.forEach(function (r) { if (r.test(v)) { score += 1; } });
-    var color = score <= 1 ? "var(--red)" : score <= 2 ? "var(--amber)" : "var(--green)";
-    var label = score <= 1 ? "ضعيفة" : score <= 2 ? "متوسطة" : "قوية";
-    box.style.display = "flex";
-    box.querySelectorAll("i").forEach(function (b, i) {
-      b.style.background = i < score ? color : "var(--b)";
-    });
-    var lbl = box.querySelector(".lbl");
-    if (lbl) { lbl.textContent = label; lbl.style.color = color; }
-  };
-  window.tfPwMatch = function () {
-    var a = document.getElementById("regPass");
-    var b = document.getElementById("regPass2");
-    var m = document.getElementById("pwMatch");
-    if (!a || !b || !m) { return; }
-    m.style.display = b.value && b.value === a.value ? "block" : "none";
-    b.style.borderColor = b.value && b.value === a.value ? "var(--green)" : "";
-  };
-  window.tfToggleRemember = function (el) {
-    var sw = el.querySelector(".sw");
-    if (sw) { sw.classList.toggle("on"); }
-    var hidden = document.getElementById("rememberInput");
-    if (hidden) { hidden.value = sw && sw.classList.contains("on") ? "1" : "0"; }
-  };
-
-  /* ── درج نزول التفاصيل (DrilldownDrawer) ── */
-  var AR_MONTHS = ["ينا", "فبر", "مار", "أبر", "ماي", "يون", "يول", "غشت", "شتن", "أكت", "نون", "دجن"];
-  function arDateLabel(iso) {
-    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
-    if (!m) { return String(iso || ""); }
-    return Number(m[3]) + " " + (AR_MONTHS[Number(m[2]) - 1] || m[2]) + " " + m[1];
-  }
-  window.tfDrillClose = function () {
-    var w = $("#drillDrawer");
-    if (w) { w.style.display = "none"; }
-    document.body.style.overflow = "";
-  };
-  window.tfFlowView = function (kind) {
-    var acc = $("#flowAccounts"), snk = $("#flowSankey");
-    var ab = $("#flowAccBtn"), sb = $("#flowSankeyBtn");
-    if (acc) { acc.style.display = kind === "accounts" ? "block" : "none"; }
-    if (snk) { snk.style.display = kind === "sankey" ? "block" : "none"; }
-    if (ab) { ab.className = "range-btn" + (kind === "accounts" ? " on" : ""); }
-    if (sb) { sb.className = "range-btn" + (kind === "sankey" ? " on" : ""); }
-  };
-  window.tfDrill = function (kind, id, name, color) {
-    var wrap = $("#drillDrawer");
-    if (!wrap) { return; }
-    var params = [];
-    if (kind === "day") {
-      params.push("date=" + encodeURIComponent(id));
-    } else if (kind === "category") {
-      params.push("category=" + encodeURIComponent(id || "none"));
-      params.push("type=expense");
-    } else if (kind === "account") {
-      params.push("account=" + encodeURIComponent(id));
-    }
-    // العنوان والوصف بحسب السياق (drilldown.js في الأصل)
-    var tEl = $("#drillTitle"), sEl = $("#drillSub");
-    if (tEl && sEl) {
-      if (kind === "day") {
-        tEl.textContent = "📅 معاملات " + arDateLabel(id);
-        sEl.textContent = "كل حركات هذا اليوم — دخلًا ومصروفًا";
-      } else if (kind === "category") {
-        tEl.textContent = "🏷 فئة: " + (name || "غير مصنف");
-        sEl.textContent = "مصروف هذه الفئة ضمن الفترة المحددة";
-      } else {
-        tEl.textContent = "🏦 حساب: " + (name || "—");
-        sEl.textContent = "";
-      }
-    }
-    // رابط «عرض الكل»
-    var allBtn = $("#drillAllBtn");
-    if (allBtn) {
-      var p2 = [];
-      if (kind === "day") { p2.push("from=" + id + "&to=" + id); }
-      else if (kind === "category") { p2.push("category=" + encodeURIComponent(id || "none") + "&type=expense"); }
-      else if (kind === "account") { p2.push("account=" + encodeURIComponent(id)); }
-      allBtn.onclick = function () { window.location = "/transactions" + (p2.length ? "?" + p2.join("&") : ""); };
-    }
-    var body = $("#drillBody"), sum = $("#drillSummary");
-    if (body) { body.innerHTML = '<div class="mono" style="color:var(--t4);text-align:center;padding:40px;font-size:.7rem;letter-spacing:2px">// جاري الجلب… //</div>'; }
-    if (sum) { sum.innerHTML = ""; }
-    wrap.style.display = "block";
-    document.body.style.overflow = "hidden";
-    fetch("/dashboard/transactions?" + params.join("&")).then(function (r) { return r.json(); }).then(function (data) {
-      var meta = data.meta || {};
-      var txs = data.transactions || [];
-      if (sum) {
-        var fmt = function (n) { return Number(n || 0).toLocaleString("ar-MA", { minimumFractionDigits: 0, maximumFractionDigits: 2 }); };
-        var rows = [];
-        rows.push('<div><div class="mono v">' + (meta.count != null ? meta.count : txs.length) + '</div><div class="l">عملية</div></div>');
-        if (meta.income > 0) { rows.push('<div><div class="mono v" style="color:var(--green)" dir="ltr">+' + Number(meta.income).toFixed(2) + '</div><div class="l">دخل</div></div>'); }
-        if (meta.expense > 0) { rows.push('<div><div class="mono v" style="color:var(--red)" dir="ltr">-' + Number(meta.expense).toFixed(2) + '</div><div class="l">مصروف</div></div>'); }
-        sum.innerHTML = rows.join("");
-      }
-      if (sEl && kind !== "day" && meta.period_label) { sEl.textContent = meta.period_label; }
-      if (!body) { return; }
-      if (!txs.length) {
-        body.innerHTML = '<div class="mono" style="color:var(--t4);text-align:center;padding:40px;font-size:.7rem;letter-spacing:2px">// لا توجد معاملات في هذا السياق //</div>';
-        return;
-      }
-      body.innerHTML = "";
-      txs.forEach(function (t) {
-        var isIncome = t.type === "income";
-        var cc = t.category_color || "#5a8068";
-        var card = document.createElement("div");
-        card.className = "drill-card";
-        card.innerHTML =
-          '<div style="flex:1;min-width:0">' +
-          '<div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline">' +
-          '<span style="font-size:.82rem;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--t1)">' + (t.description || "—") + "</span>" +
-          '<span class="mono" style="font-size:.82rem;font-weight:700;flex-shrink:0;color:' + (isIncome ? "var(--green)" : "var(--red)") + '" dir="ltr">' + (isIncome ? "+" : "-") + fmt(t.amount) + "</span>" +
-          "</div>" +
-          '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;align-items:center">' +
-          '<span class="mono" style="font-size:.6rem;padding:2px 6px;border:1px solid ' + cc + '44;color:' + cc + ';background:' + cc + '15">' + t.category + "</span>" +
-          '<span class="mono" style="font-size:.62rem;color:var(--cyan)">' + t.account + "</span>" +
-          '<span class="mono" style="font-size:.62rem;color:var(--t4)" dir="ltr">' + t.date + " · " + t.time + "</span>" +
-          "</div></div>";
-        body.appendChild(card);
-      });
-    }).catch(function () {
-      if (body) {
-        body.innerHTML = '<div style="padding:16px;border:1px solid rgba(255,92,92,.27);background:rgba(255,92,92,.05);text-align:center;color:var(--red);font-size:.75rem">تعذّر جلب المعاملات — تحقق من الاتصال وأعد المحاولة.</div>';
-      }
-    });
-  };
-  document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape") { tfDrillClose(); }
-  });
-
-  /* ── نموذج المعاملة: تبديل النوع + خيارات إضافية ── */
-  window.tfTxType = function (btn, v) {
-    var form = btn.closest("form");
-    if (!form) { return; }
-    form.querySelectorAll(".tt-btn").forEach(function (b) {
-      b.classList.toggle("on", b.getAttribute("data-tt") === v);
-    });
-    var hidden = form.querySelector('[name="type"]');
-    if (hidden) { hidden.value = v; }
-    var amt = form.querySelector('[name="amount"]');
-    if (amt) { amt.style.color = v === "income" ? "var(--green)" : "var(--red)"; }
-  };
-  window.tfToggleMore = function (btn) {
-    var box = btn.nextElementSibling;
-    if (box) { box.style.display = box.style.display === "none" ? "block" : "none"; }
-    btn.classList.toggle("on", box && box.style.display === "block");
-  };
-
-  /* ── الأهداف: مودال الإيداع (ContributeModal) ── */
-  window.tfGoalFill = function (mid) {
-    var inp = document.getElementById("depAmount" + mid);
-    var box = document.getElementById("depPreview" + mid);
-    if (!inp) { return; }
-    var remain = parseFloat((box && box.getAttribute("data-remaining")) || "0");
-    // القيمة المتبقية مخزنة في زر الإكمال
-    if (!remain) {
-      var btns = document.querySelectorAll('button[onclick^="tfGoalFill(\'' + mid + '\"]');
-      var b0 = btns[0];
-      if (b0) {
-        var m = /إكمال المتبقي:\s*([0-9.,]+)\s*MAD/.exec(b0.textContent);
-        remain = m ? parseFloat(m[1].replace(/,/g, "")) : 0;
-      }
-    }
-    if (remain > 0) { inp.value = remain.toFixed(2); }
-    tfGoalPreview(mid);
-  };
-  window.tfGoalPreview = function (mid) {
-    var inp = document.getElementById("depAmount" + mid);
-    var box = document.getElementById("depPreview" + mid);
-    if (!inp || !box) { return; }
-    var dataAttr = box.getAttribute("data-goal");
-    var parts = dataAttr ? dataAttr.split(",") : null;
-    if (!parts) { return; }
-    var saved = parseFloat(parts[0]) || 0;
-    var target = parseFloat(parts[1]) || 0;
-    var amt = parseFloat(inp.value) || 0;
-    if (amt <= 0 || target <= 0) { box.style.display = "none"; return; }
-    var pct = Math.min(((saved + amt) / target) * 100, 100);
-    box.style.display = "block";
-    var pctEl = document.getElementById("depPct" + mid);
-    var barEl = document.getElementById("depBar" + mid);
-    var doneEl = document.getElementById("depDone" + mid);
-    if (pctEl) { pctEl.textContent = Math.round(pct) + "%"; }
-    if (barEl) { barEl.style.width = pct + "%"; }
-    if (doneEl) { doneEl.style.display = (saved + amt) >= target ? "block" : "none"; }
-  };
-
-  /* ── التحليلات: نطاق مخصص + تبديل التدفقات/الثروة + تصدير CSV ── */
-  window.tfToggleCustomRange = function () {
-    var box = $("#customRange");
-    if (!box) { return; }
-    box.style.display = box.style.display === "none" ? "flex" : "none";
-  };
-  window.tfApplyCustomRange = function () {
-    var f = $("#crFrom"), t = $("#crTo");
-    if (!f || !t || !f.value || !t.value) { return; }
-    window.location = "/analytics?range=custom&from=" + encodeURIComponent(f.value) + "&to=" + encodeURIComponent(t.value);
-  };
-  window.tfTrendView = function (view) {
-    var flow = $("#trendFlow"), wealth = $("#trendWealth");
-    var bT = $("#viewTrends"), bW = $("#viewWealth");
-    var title = $("#trendTitle");
-    if (!flow || !wealth) { return; }
-    flow.style.display = view === "trends" ? "block" : "none";
-    wealth.style.display = view === "wealth" ? "block" : "none";
-    if (bT) { bT.classList.toggle("on", view === "trends"); bT.classList.toggle("gold", view !== "trends"); }
-    if (bW) { bW.classList.toggle("on", view === "wealth"); bW.classList.toggle("gold", view !== "wealth"); }
-    if (title) { title.textContent = view === "trends" ? "التدفقات والاتجاهات" : "تطور الثروة"; }
-  };
-  /* ── نموذج الميزانية: التصنيف/الاقتراح الذكي/الفترة ── */
-  window.tfBudCategoryChanged = function () {
-    var sel = $("#budCategory");
-    var btn = $("#budSuggestBtn");
-    var box = $("#budSuggestBox");
-    var nameWrap = $("#budNameWrap");
-    if (!sel) { return; }
-    var has = sel.value !== "";
-    if (btn) { btn.style.display = has ? "inline-block" : "none"; }
-    if (box) { box.style.display = "none"; }
-    if (nameWrap) { nameWrap.style.display = has ? "none" : "block"; }
-    var amt = $("#budAmount");
-    if (amt && has) {
-      var opt = sel.options[sel.selectedIndex];
-      amt.style.color = (opt && opt.getAttribute("data-color")) || "var(--green)";
-    }
-  };
-  window.tfBudSuggest = function () {
-    var sel = $("#budCategory");
-    var btn = $("#budSuggestBtn");
-    var box = $("#budSuggestBox");
-    var amt = $("#budAmount");
-    if (!sel || !sel.value) { return; }
-    if (btn) { btn.textContent = "جاري الحساب..."; }
-    fetch("/budgets/suggest?category_id=" + encodeURIComponent(sel.value)).then(function (r) { return r.json(); }).then(function (j) {
-      if (btn) { btn.textContent = "✦ اقتراح ذكي (متوسط 3 أشهر)"; }
-      if (amt && j.suggested) { amt.value = (j.suggested / 100).toLocaleString("ar-MA", { minimumFractionDigits: 0, maximumFractionDigits: 2 }); }
-      if (box) {
-        var hist = (j.history || []).map(function (v) { return (v / 100).toLocaleString("ar-MA", { minimumFractionDigits: 0, maximumFractionDigits: 2 }); });
-        var avg = (j.average || 0) / 100;
-        box.style.display = "block";
-        box.textContent = "آخر 3 أشهر: " + hist.join(" · ") + " MAD → متوسط: " + avg.toLocaleString("ar-MA", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-      }
-    }).catch(function () { if (btn) { btn.textContent = "✦ اقتراح ذكي (متوسط 3 أشهر)"; } });
-  };
-  window.tfBudPeriod = function (btn, v) {
-    var f = btn.closest("form");
-    if (!f) { return; }
-    f.querySelectorAll(".bud-period-btn").forEach(function (b) {
-      var on = b.getAttribute("data-bp") === v;
-      b.style.borderColor = on ? "var(--green)" : "var(--b)";
-      b.style.color = on ? "var(--void)" : "var(--t3)";
-      b.style.background = on ? "var(--green)" : "var(--card2)";
-    });
-    var h = f.querySelector("#budPeriod");
-    if (h) { h.value = v; }
-  };
-  /* ── نموذج الهدف: معاينة التقدم + لوحة الألوان ── */
-  window.tfGoalColor = function (btn, v) {
-    var f = btn.closest("form");
-    if (!f) { return; }
-    f.querySelectorAll(".goal-swatch").forEach(function (b) {
-      var on = b.getAttribute("data-gc") === v;
-      b.style.borderColor = on ? "var(--green)" : "var(--b)";
-      b.style.boxShadow = on ? "0 0 10px color-mix(in srgb,var(--green) 40%,transparent)" : "none";
-    });
-    var h = f.querySelector("#goalColor");
-    if (h) { h.value = v; }
-    var bar = f.querySelector("#goalPreviewBar");
-    if (bar) { bar.style.background = "linear-gradient(90deg," + v + ",var(--green))"; }
-  };
-  window.tfGoalPreview = function () {
-    var t = $("#goalTarget"), s = $("#goalSaved");
-    var pct = $("#goalPreviewPct"), bar = $("#goalPreviewBar"), txt = $("#goalPreviewTxt");
-    if (!t || !s || !pct) { return; }
-    var tv = parseFloat(t.value.replace(/,/g, "").replace(/\./g, "").replace(",", ".")) || parseFloat(t.value.replace(",", ".")) || 0;
-    var sv = parseFloat(s.value.replace(/,/g, "").replace(/\./g, "").replace(",", ".")) || parseFloat(s.value.replace(",", ".")) || 0;
-    var p = tv > 0 ? Math.round(sv / tv * 100) : 0;
-    if (p > 100) { p = 100; }
-    pct.textContent = p + "%";
-    if (bar) { bar.style.width = p + "%"; }
-    if (txt) {
-      txt.textContent = sv.toLocaleString("ar-MA", { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + " / " + tv.toLocaleString("ar-MA", { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + " MAD";
-    }
-  };
-  /* ── نموذج الالتزام المتكرر: النوع/الدورية/الوضع/المكافئ الشهري ── */
-  window.tfRuleType = function (btn, v) {
-    var f = btn.closest("form");
-    if (!f) { return; }
-    f.querySelectorAll(".rule-type-btn").forEach(function (b) {
-      var on = b.getAttribute("data-rt") === v;
-      b.style.borderColor = on ? "var(--green)" : "var(--b)";
-      b.style.color = on ? "var(--green)" : "var(--t3)";
-      b.style.background = on ? "var(--trace)" : "var(--card2)";
-    });
-    var h = f.querySelector('#ruleType') || f.querySelector('input[name="type"]');
-    if (h) { h.value = v; }
-    tfRuleMonthly();
-  };
-  window.tfRuleFreq = function (btn, v) {
-    var f = btn.closest("form");
-    if (!f) { return; }
-    f.querySelectorAll(".freq-btn").forEach(function (b) {
-      var on = b.getAttribute("data-rf") === v;
-      b.style.borderColor = on ? "var(--green)" : "var(--b)";
-      b.style.color = on ? "var(--void)" : "var(--t3)";
-      b.style.background = on ? "var(--green)" : "var(--card2)";
-    });
-    var h = f.querySelector("#ruleFreq");
-    if (h) { h.value = v; }
-    tfRuleMonthly();
-  };
-  window.tfRuleMode = function (btn, v) {
-    var f = btn.closest("form");
-    if (!f) { return; }
-    f.querySelectorAll(".rule-mode-btn").forEach(function (b) {
-      var on = b.getAttribute("data-rm") === v;
-      b.style.borderColor = on ? "var(--green)" : "var(--b)";
-      b.style.background = on ? "var(--trace)" : "var(--card2)";
-    });
-    var h = f.querySelector("#ruleMode");
-    if (h) { h.value = v; }
-  };
-  window.tfRuleMonthly = function () {
-    var amtEl = document.getElementById("ruleAmount");
-    var freqEl = document.getElementById("ruleFreq");
-    var hint = document.getElementById("ruleMonthlyHint");
-    if (!hint || !amtEl) { return; }
-    var n = parseFloat(amtEl.value.replace(",", "."));
-    if (!n || n <= 0) { hint.textContent = ""; return; }
-    var f = freqEl ? freqEl.value : "monthly";
-    var m = f === "weekly" ? n * 52 / 12 : f === "yearly" ? n / 12 : n;
-    hint.textContent = "≈ " + m.toLocaleString("ar-MA", { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + " MAD شهريًا (تقديري — الرسمي في مؤشرات الصفحة)";
-  };
-  setTimeout(function () { $$(".rule-type-btn, .freq-btn").forEach(tfRuleMonthly); }, 0);
-  /* ── مخطط التدفق المتقدم: خيارات وسلاسل وتصدير ونطاق مخصص ── */
-  window.tfDrillRange = function (from, to, gran) {
-    var wrap = $("#drillDrawer");
-    if (!wrap) { return; }
-    var params = ["from=" + encodeURIComponent(from), "to=" + encodeURIComponent(to)];
-    var tEl = $("#drillTitle"), sEl = $("#drillSub");
-    if (tEl && sEl) {
-      if (gran === "week") { tEl.textContent = "📅 معاملات أسبوع " + arDateLabel(from); sEl.textContent = "كل حركات هذا الأسبوع"; }
-      else if (gran === "month" || gran === "quarter" || gran === "year") { tEl.textContent = "📅 معاملات شهر " + arDateLabel(from); sEl.textContent = "كل حركات هذا الشهر"; }
-      else { tEl.textContent = "📅 معاملات " + arDateLabel(from); sEl.textContent = "كل حركات هذا اليوم — دخلًا ومصروفًا"; }
-    }
-    var allBtn = $("#drillAllBtn");
-    if (allBtn) {
-      allBtn.onclick = function () { window.location = "/transactions?from=" + encodeURIComponent(from) + "&to=" + encodeURIComponent(to); };
-    }
-    var body = $("#drillBody"), sum = $("#drillSummary");
-    if (body) { body.innerHTML = '<div class="mono" style="color:var(--t4);text-align:center;padding:40px;font-size:.7rem;letter-spacing:2px">// جاري الجلب… //</div>'; }
-    if (sum) { sum.innerHTML = ""; }
-    wrap.style.display = "block";
-    document.body.style.overflow = "hidden";
-    fetch("/dashboard/transactions?" + params.join("&")).then(function (r) { return r.json(); }).then(function (data) {
-      var meta = data.meta || {};
-      var txs = data.transactions || [];
-      if (sum) {
-        var fmt = function (n) { return Number(n || 0).toLocaleString("ar-MA", { minimumFractionDigits: 0, maximumFractionDigits: 2 }); };
-        var rows = [];
-        rows.push('<div><div class="mono v">' + (meta.count != null ? meta.count : txs.length) + '</div><div class="l">عملية</div></div>');
-        if (meta.income > 0) { rows.push('<div><div class="mono v" style="color:var(--green)" dir="ltr">+' + Number(meta.income).toFixed(2) + '</div><div class="l">دخل</div></div>'); }
-        if (meta.expense > 0) { rows.push('<div><div class="mono v" style="color:var(--red)" dir="ltr">-' + Number(meta.expense).toFixed(2) + '</div><div class="l">مصروف</div></div>'); }
-        sum.innerHTML = rows.join("");
-      }
-      if (sEl && meta.period_label) { sEl.textContent = meta.period_label; }
-      if (!body) { return; }
-      if (!txs.length) {
-        body.innerHTML = '<div class="mono" style="color:var(--t4);text-align:center;padding:40px;font-size:.7rem;letter-spacing:2px">// لا توجد معاملات في هذا السياق //</div>';
-        return;
-      }
-      body.innerHTML = "";
-      txs.forEach(function (t) {
-        var isIncome = t.type === "income";
-        var cc = t.category_color || "#5a8068";
-        var card = document.createElement("div");
-        card.className = "drill-card";
-        card.innerHTML = '<div style="flex:1;min-width:0">' +
-          '<div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline">' +
-          '<span style="font-size:.82rem;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--t1)">' + (t.description || "—") + "</span>" +
-          '<span class="mono" style="font-size:.82rem;font-weight:700;flex-shrink:0;color:' + (isIncome ? "var(--green)" : "var(--red)") + '" dir="ltr">' + (isIncome ? "+" : "-") + fmt(t.amount) + "</span></div>" +
-          '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;align-items:center">' +
-          '<span class="mono" style="font-size:.6rem;padding:2px 6px;border:1px solid ' + cc + '44;color:' + cc + ';background:' + cc + '15">' + t.category + "</span>" +
-          '<span class="mono" style="font-size:.62rem;color:var(--cyan)">' + t.account + "</span>" +
-          '<span class="mono" style="font-size:.62rem;color:var(--t4)" dir="ltr">' + t.date + " · " + t.time + "</span></div></div>";
-        body.appendChild(card);
-      });
-    }).catch(function () {
-      if (body) { body.innerHTML = '<div style="padding:16px;border:1px solid rgba(255,92,92,.27);background:rgba(255,92,92,.05);text-align:center;color:var(--red);font-size:.75rem">تعذّر جلب المعاملات — تحقق من الاتصال وأعد المحاولة.</div>'; }
-    });
-  };
-  window.tfFlowOpts = function () {
-    var p = $("#flowOpts");
-    if (p) { p.style.display = p.style.display === "block" ? "none" : "block"; }
-  };
-  window.tfFlowOpt = function (id, on) {
-    var el = document.getElementById(id);
-    if (el) { el.style.display = on ? "" : "none"; }
-  };
-  window.tfFlowCurve = function (v) {
-    ["monotone", "linear", "step"].forEach(function (c) {
-      var g = document.getElementById("fcurve-" + c);
-      if (g) { g.style.display = c === v ? "block" : "none"; }
-    });
-  };
-  window.tfFlowSeries = function (key) {
-    var els = document.querySelectorAll('[id="fser-' + key + '"]');
-    var on = true;
-    els.forEach(function (g) { if (g.style.display === "none") { on = false; } });
-    els.forEach(function (g) { g.style.display = on ? "" : "none"; });
-    var lg = document.getElementById("flg-" + key);
-    if (lg) { lg.style.opacity = on ? "1" : ".4"; }
-  };
-  window.tfExportFlowCsv = function () {
-    var tbl = $("#flowCsvData");
-    if (!tbl) { return; }
-    var rows = [["الفترة", "دخل", "مصروف", "صافي", "تراكمي"]];
-    tbl.querySelectorAll("tr").forEach(function (tr) {
-      var cells = [];
-      tr.querySelectorAll("td").forEach(function (td) { cells.push(td.textContent.trim()); });
-      if (cells.length) { rows.push(cells); }
-    });
-    var csv = rows.map(function (r) { return r.map(function (c) { return '"' + String(c).replace(/"/g, '""') + '"'; }).join(","); }).join("
-");
-    var blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" });
-    var a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "flow.csv";
-    a.click();
-    URL.revokeObjectURL(a.href);
-  };
-  window.tfFlowCustom = function () {
-    var c = $("#flowCustomRange");
-    if (c) { c.style.display = c.style.display === "flex" ? "none" : "flex"; }
-  };
-  window.tfFlowApplyCustom = function () {
-    var f = $("#fcrFrom"), t = $("#fcrTo");
-    if (!f || !t || !f.value || !t.value) { return; }
-    var g = $("#flowCustomRange");
-    var gran = g && g.getAttribute("data-gran") ? g.getAttribute("data-gran") : "auto";
-    window.location = "/dashboard?range=custom&gran=" + encodeURIComponent(gran) + "&from=" + encodeURIComponent(f.value) + "&to=" + encodeURIComponent(t.value);
-  };
-  document.addEventListener("dblclick", function (e) {
-    var svg = e.target.closest && e.target.closest("#flowAdvSvg");
-    if (svg) { tfFlowCurve(document.getElementById("flowCurve") ? document.getElementById("flowCurve").value : "monotone"); }
-  });
-  window.tfExportChangeCsv = function () {
-    var tbl = $("#changeCsvData");
-    if (!tbl) { return; }
-    var rows = [["التصنيف", "الحالية (سنتيم)", "السابقة (سنتيم)", "الفرق (سنتيم)"]];
-    tbl.querySelectorAll("tr").forEach(function (tr) {
-      var cells = [];
-      tr.querySelectorAll("td").forEach(function (td) { cells.push(td.textContent.trim()); });
-      if (cells.length) { rows.push(cells); }
-    });
-    var csv = rows.map(function (r) { return r.map(function (c) { return '"' + String(c).replace(/"/g, '""') + '"'; }).join(","); }).join("\n");
-    var blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
-    var a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "change-analysis.csv";
-    a.click();
-    URL.revokeObjectURL(a.href);
-  };
-
-  /* ── إضافة سريعة (QuickAddTransaction): وضعا معاملة وتحويل ── */
-  window.tfQuickAdd = function (mode) {
-    var m = $("#quickAddModal");
-    if (!m) { return; }
-    var tx = $("#qaTxMode"), tr = $("#qaTrMode");
-    var isTr = mode === "transfer";
-    if (tx) { tx.style.display = isTr ? "none" : "block"; }
-    if (tr) { tr.style.display = isTr ? "block" : "none"; }
-    var title = $("#qaTitle");
-    if (title) { title.style.color = isTr ? "var(--cyan)" : "var(--green)"; }
-    var titleTxt = $("#qaTitleTxt");
-    if (titleTxt) { titleTxt.textContent = isTr ? "تحويل سريع" : "عملية سريعة"; }
-    var form = isTr ? tr : tx;
-    if (form) { form.reset(); }
-    tfOpen("quickAddModal");
-  };
-  window.tfSwapAccounts = function () {
-    var a = $("#qaFrom"), b = $("#qaTo");
-    if (!a || !b) { return; }
-    var t = a.value;
-    a.value = b.value;
-    b.value = t;
-    tfQaPreview();
-  };
-  window.tfQaPreview = function () {
-    var box = $("#qaPreview");
-    var from = $("#qaFrom"), amt = $("#qaAmount"), fee = $("#qaFee");
-    if (!box || !from) { return; }
-    var opt = from.options[from.selectedIndex];
-    var bal = opt ? parseFloat(opt.getAttribute("data-bal") || "0") || 0 : 0;
-    var a = parseFloat(amt && amt.value ? amt.value : "0") || 0;
-    var f = parseFloat(fee && fee.value ? fee.value : "0") || 0;
-    var after = bal - a - f;
-    var neg = after < 0;
-    var hasAmount = amt && amt.value !== "";
-    box.style.display = hasAmount ? "block" : "none";
-    box.style.borderColor = neg ? "color-mix(in srgb, var(--red) 27%, transparent)" : "color-mix(in srgb, var(--cyan) 20%, transparent)";
-    box.style.background = neg ? "color-mix(in srgb, var(--red) 6%, transparent)" : "color-mix(in srgb, var(--cyan) 6%, transparent)";
-    var valEl = $("#qaPreviewVal");
-    if (valEl) {
-      valEl.textContent = after.toFixed(2) + " MAD";
-      valEl.style.color = neg ? "var(--red)" : "var(--t1)";
-    }
-    var warn = $("#qaPreviewWarn");
-    if (warn) { warn.style.display = neg && hasAmount ? "block" : "none"; }
-  };
-
-  /* ── نص النسخ الاحتياطي ── */
-  window.tfExport = function () { window.location = "/data/export"; };
-  window.tfImportPick = function () { $("#importFile").click(); };
-  document.addEventListener("change", function (e) {
-    if (e.target.id !== "importFile") { return; }
-    var f = e.target.files[0];
-    if (!f || f.size > 10 * 1024 * 1024) { alert("الملف يجب أن يكون JSON بحجم أقصى 10MB"); return; }
-    var fr = new FileReader();
-    fr.onload = function () {
-      fetch("/data/import", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() }, body: fr.result })
-        .then(function (r) { return r.json(); })
-        .then(function (d) { alert(d.ok ? "تم استيراد البيانات بنجاح!" : "فشل استيراد البيانات: " + (d.error || "")); if (d.ok) { location.reload(); } });
-    };
-    fr.readAsText(f);
-  });
-
-  /* ── التصنيفات: أيقونة/لون/معاينة حية ── */
-  window.tfCatIcon = function (mid, key) {
-    var box = $("#catPrev" + mid), inp = $("#catIcon" + mid);
-    if (inp) { inp.value = key; }
-    if (box) { box.setAttribute("data-icon", key); }
-    $$(".cat-ic-btn").forEach(function (b) {
-      var on = b.getAttribute("title") === key;
-      b.classList.toggle("on", on);
-    });
-    tfCatPreview(mid);
-  };
-  window.tfCatColor = function (mid, c) {
-    var inp = $("#catColor" + mid);
-    if (inp) { inp.value = c; }
-    tfCatPreview(mid);
-  };
-  window.tfCatPreview = function (mid) {
-    var box = $("#catPrev" + mid), nameI = $("#catName" + mid), colorI = $("#catColor" + mid), iconI = $("#catIcon" + mid);
-    if (!box) { return; }
-    var color = (colorI && colorI.value) || "#00e676";
-    var icon = (iconI && iconI.value) || "default";
-    var name = nameI ? nameI.value : "";
-    var nameEl = $("#catPrevName" + mid), iconEl = $("#catPrevIcon" + mid), icEl = $("#catPrevIc" + mid);
-    if (nameEl) { nameEl.textContent = name || "اسم التصنيف"; }
-    if (iconEl) { iconEl.textContent = icon; iconEl.style.color = color; }
-    if (icEl) { icEl.style.background = color + "14"; icEl.style.color = color; }
-    $$(".cat-ic-btn").forEach(function (b) {
-      var on = b.getAttribute("title") === icon;
-      b.style.borderColor = on ? color : "var(--b)";
-      b.style.background = on ? color + "15" : "transparent";
-      b.style.color = on ? color : "var(--t3)";
-    });
-  };
-
-  /* ── الحسابات: نوع/لون/معاينة حية ── */
-  window.tfAccType = function (mid, btn) {
-    var box = $("#accPrev" + mid);
-    if (!box) { return; }
-    var t = btn.getAttribute("data-type");
-    box.setAttribute("data-type", t);
-    $$(".acc-type-btn", box.parentNode).forEach(function (b) { b.classList.remove("on"); });
-    btn.classList.add("on");
-    tfAccPreview(mid);
-  };
-  window.tfAccColor = function (mid, c) {
-    var inp = $("#accColor" + mid);
-    if (inp) { inp.value = c; }
-    tfAccPreview(mid);
-  };
-  window.tfAccPreview = function (mid) {
-    var box = $("#accPrev" + mid), nameI = $("#accName" + mid), balI = $("#accBal" + mid), colorI = $("#accColor" + mid);
-    if (!box) { return; }
-    var color = (colorI && colorI.value) || "#00e676";
-    var type = box.getAttribute("data-type") || "cash";
-    var name = nameI ? nameI.value : "";
-    var bal = balI ? balI.value : "0";
-    var nameEl = $("#accPrevName" + mid), typeEl = $("#accPrevType" + mid), balEl = $("#accPrevBal" + mid), icEl = $("#accPrevIc" + mid);
-    if (nameEl) { nameEl.textContent = name || "اسم الحساب"; }
-    if (typeEl) { typeEl.textContent = type; typeEl.style.color = color; }
-    if (balEl) { balEl.textContent = bal; balEl.style.color = color; }
-    if (icEl) { icEl.style.borderColor = color + "66"; icEl.style.background = color + "15"; icEl.style.color = color; }
-    // أزرار الأنواع تتبع اللون المحدد
-    $$(".acc-type-btn").forEach(function (b) {
-      var on = b.classList.contains("on");
-      b.style.borderColor = on ? color : "var(--b)";
-      b.style.background = on ? color + "15" : "var(--card2)";
-      b.style.color = on ? color : "var(--t3)";
-    });
-  };
-
-  /* ── التحويلات: عكس الاتجاه + معاينة الأثر (صفحة التحويلات) ── */
-  window.tfTrSwap = function (mid) {
-    var f = $("#trFrom" + mid), t = $("#trTo" + mid);
-    if (!f || !t) { return; }
-    // خيارات الهدف تُستبعد المصدر — أعِد بناء القائمتين بالمبادلة
-    var fv = f.value, tv = t.value;
-    var fOpts = Array.prototype.slice.call(f.options);
-    var tOpts = Array.prototype.slice.call(t.options);
-    // أزل الخيار المعطّل الأول من كل قائمة
-    f.innerHTML = ""; t.innerHTML = "";
-    fOpts.slice(1).forEach(function (o) { f.appendChild(o.cloneNode(true)); });
-    tOpts.slice(1).forEach(function (o) { t.appendChild(o.cloneNode(true)); });
-    f.value = tv || f.options[0] && f.options[0].value || "";
-    t.value = fv || "";
-    // استبعد المصدر الجديد من قائمة الهدف
-    var tKeep = Array.prototype.slice.call(t.options).filter(function (o) { return o.value !== f.value; });
-    t.innerHTML = "";
-    tKeep.forEach(function (o) { t.appendChild(o); });
-    if (!t.value) { t.value = tKeep.length ? tKeep[0].value : ""; }
-    tfTrPreview(mid);
-  };
-  window.tfTrPreview = function (mid) {
-    var f = $("#trFrom" + mid), amt = $("#trAmount" + mid), fee = $("#trFee" + mid);
-    var box = $("#trPrev" + mid), val = $("#trPrevVal" + mid), warn = $("#trPrevWarn" + mid);
-    if (!f || !amt || !box || !val) { return; }
-    var sel = f.options[f.selectedIndex];
-    var bal = sel ? parseFloat(sel.getAttribute("data-balance") || "0") / 100 : 0;
-    var a = parseFloat(amt.value || "0") || 0;
-    var fe = parseFloat((fee && fee.value) || "0") || 0;
-    if (!sel || !sel.value || amt.value === "") { box.style.display = "none"; return; }
-    var after = bal - a - fe;
-    box.style.display = "block";
-    val.textContent = after.toFixed(2) + " MAD";
-    val.style.color = after < 0 ? "var(--red)" : "var(--t1)";
-    if (warn) { warn.style.display = after < 0 ? "block" : "none"; }
-  };
 
   /* ── الوكيل الذكي ── */
   // بحث المحادثات في الشريط الجانبي (تصفية فورية)

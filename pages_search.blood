@@ -21,6 +21,29 @@ struct SearchName {
     name: str,
 }
 
+@derive(sql.Row)
+struct SearchAcc {
+    id: i64,
+    name: str,
+    type: str,
+}
+
+@derive(sql.Row)
+struct SearchCat {
+    id: i64,
+    name: str,
+    is_system: i64,
+}
+
+@derive(sql.Row)
+struct SearchGoal {
+    uuid: str,
+    name: str,
+    target_amount_cents: i64,
+    saved_amount_cents: i64,
+    deadline: str,
+}
+
 pub fn handle_global_search(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db } fails { sql.Error } {
     let .Some(user) = ctx.user else {
         return json_response(401, "{\"error\":\"unauthorized\"}")
@@ -32,67 +55,124 @@ pub fn handle_global_search(req: http.Request, ctx: Ctx) -> http.Response needs 
     }
     let like: str = "%$term%"
     let body: str = "{\"results\":["
-    let first: std.Set<str> = std.Set.new()
-    // معاملات (5): الوصف أو الملاحظات
+    let first: bool = true
+    // معاملات (5): الوصف أو الملاحظات — «نوع · مبلغ MAD» + تاريخ
     let txs: std.Vec<SearchTx> = sql.query_as<SearchTx>(
         "SELECT id, uuid, COALESCE(description, '') AS description, type, amount_cents, transaction_date AS d FROM transactions WHERE user_id = ? AND deleted_at IS NULL AND (description LIKE ? OR notes LIKE ?) ORDER BY transaction_date DESC LIMIT 5",
         [sql.int(user.id), sql.text(like), sql.text(like)],
     )?
     for i in 0..txs.len() {
         let r: SearchTx = txs.get(i) ?? SearchTx { id: 0, uuid: "", description: "", type: "expense", amount_cents: 0, d: "" }
-        if !first.is_empty() {
+        if !first {
             body.push(",")
         }
-        first.insert("tx")
-        let desc: str = if r.description.len() > 0 { esc(r.description) } else { "معاملة" }
-        let amount: str = fmt_mad(r.amount_cents)
-        let rdate: str = r.d
-        let sub: str = "$rdate · $amount MAD"
-        let url: str = "/transactions?q=${esc(r.description)}"
-        body.push("{\"kind\":\"معاملة\",\"title\":\"$desc\",\"subtitle\":\"$sub\",\"url\":\"$url\"}")
+        first = false
+        let desc: str = if r.description.len() > 0 { esc(r.description) } else { "معاملة بلا وصف".clone() }
+        let amount: str = fmt_nf2(r.amount_cents)
+        let type_lbl: str = if r.type == "income" { "دخل".clone() } else { "مصروف".clone() }
+        let sub: str = "$type_lbl · $amount MAD"
+        let url: str = "/transactions?uuid=${r.uuid}"
+        body.push("{\"kind\":\"معاملة\",\"title\":\"$desc\",\"subtitle\":\"$sub\",\"url\":\"$url\",\"date\":\"${r.d}\"}")
     }
-    // حسابات (3)
-    let accs: std.Vec<SearchName> = sql.query_as<SearchName>(
-        "SELECT id, name FROM accounts WHERE user_id = ? AND deleted_at IS NULL AND name LIKE ? LIMIT 3",
+    // حسابات (3): «حساب · نوع»
+    let accs: std.Vec<SearchAcc> = sql.query_as<SearchAcc>(
+        "SELECT id, name, type FROM accounts WHERE user_id = ? AND deleted_at IS NULL AND name LIKE ? ORDER BY name LIMIT 3",
         [sql.int(user.id), sql.text(like)],
     )?
     for i in 0..accs.len() {
-        let r: SearchName = accs.get(i) ?? SearchName { id: 0, name: "" }
-        if !first.is_empty() {
+        let r: SearchAcc = accs.get(i) ?? SearchAcc { id: 0, name: "", type: "other" }
+        if !first {
             body.push(",")
         }
-        first.insert("acc")
+        first = false
         let nm: str = esc(r.name)
-        body.push("{\"kind\":\"حساب\",\"title\":\"$nm\",\"subtitle\":\"\",\"url\":\"/accounts\"}")
+        let sub: str = "حساب · ${search_type_label(r.type)}"
+        body.push("{\"kind\":\"حساب\",\"title\":\"$nm\",\"subtitle\":\"$sub\",\"url\":\"/accounts?focus=${r.id}\",\"date\":null}")
     }
-    // تصنيفات (3): نظامية + شخصية
-    let cats: std.Vec<SearchName> = sql.query_as<SearchName>(
-        "SELECT id, name FROM categories WHERE (is_system = 1 OR user_id = ?) AND deleted_at IS NULL AND name LIKE ? LIMIT 3",
+    // تصنيفات (3): «فئة نظامية/فئة شخصية»
+    let cats: std.Vec<SearchCat> = sql.query_as<SearchCat>(
+        "SELECT id, name, is_system FROM categories WHERE (is_system = 1 OR user_id = ?) AND deleted_at IS NULL AND name LIKE ? ORDER BY name LIMIT 3",
         [sql.int(user.id), sql.text(like)],
     )?
     for i in 0..cats.len() {
-        let r: SearchName = cats.get(i) ?? SearchName { id: 0, name: "" }
-        if !first.is_empty() {
+        let r: SearchCat = cats.get(i) ?? SearchCat { id: 0, name: "", is_system: 1 }
+        if !first {
             body.push(",")
         }
-        first.insert("cat")
+        first = false
         let nm: str = esc(r.name)
-        body.push("{\"kind\":\"تصنيف\",\"title\":\"$nm\",\"subtitle\":\"\",\"url\":\"/categories\"}")
+        let sub: str = if r.is_system == 1 { "فئة نظامية".clone() } else { "فئة شخصية".clone() }
+        body.push("{\"kind\":\"فئة\",\"title\":\"$nm\",\"subtitle\":\"$sub\",\"url\":\"/categories?focus=${r.id}\",\"date\":null}")
     }
-    // أهداف (3)
-    let goals: std.Vec<SearchName> = sql.query_as<SearchName>(
-        "SELECT id, name FROM financial_goals WHERE user_id = ? AND deleted_at IS NULL AND name LIKE ? LIMIT 3",
-        [sql.int(user.id), sql.text(like)],
+    // أهداف (3): «هدف · مدخر / مستهدف MAD» + الموعد
+    let goals: std.Vec<SearchGoal> = sql.query_as<SearchGoal>(
+        "SELECT uuid, name, target_amount_cents, saved_amount_cents, COALESCE(deadline, '') AS deadline FROM financial_goals WHERE user_id = ? AND deleted_at IS NULL AND (name LIKE ? OR notes LIKE ?) ORDER BY created_at DESC LIMIT 3",
+        [sql.int(user.id), sql.text(like), sql.text(like)],
     )?
     for i in 0..goals.len() {
-        let r: SearchName = goals.get(i) ?? SearchName { id: 0, name: "" }
-        if !first.is_empty() {
+        let r: SearchGoal = goals.get(i) ?? SearchGoal { uuid: "", name: "", target_amount_cents: 0, saved_amount_cents: 0, deadline: "" }
+        if !first {
             body.push(",")
         }
-        first.insert("goal")
+        first = false
         let nm: str = esc(r.name)
-        body.push("{\"kind\":\"هدف\",\"title\":\"$nm\",\"subtitle\":\"\",\"url\":\"/goals\"}")
+        let saved: str = fmt_int_mad(r.saved_amount_cents)
+        let target: str = fmt_int_mad(r.target_amount_cents)
+        let sub: str = "هدف · $saved / $target MAD"
+        let date_json: str = if r.deadline.len() >= 10 { "\"${r.deadline}\"" } else { "null".clone() }
+        body.push("{\"kind\":\"هدف\",\"title\":\"$nm\",\"subtitle\":\"$sub\",\"url\":\"/goals?focus=${r.uuid}\",\"date\":$date_json}")
     }
     body.push("]}")
     json_response(200, body)
+}
+
+/// وسم نوع الحساب في نتائج البحث (typeLabel في الأصل).
+fn search_type_label(t: str) -> str {
+    match t {
+        "cash" => "نقدية"
+        "bank" => "بنك"
+        "card" => "بطاقة"
+        "savings" => "توفير"
+        _ => "أخرى"
+    }
+}
+
+/// number_format(x, 2) بأسلوب PHP — «1,234.50» (نتائج المعاملات).
+fn fmt_nf2(cents: i64) -> str {
+    let abs_c: i64 = if cents < 0 { 0 - cents } else { cents }
+    let whole: i64 = abs_c / 100
+    let frac_raw: i64 = abs_c % 100
+    let frac: str = if frac_raw < 10 { "0$frac_raw" } else { "$frac_raw" }
+    let neg: str = if cents < 0 { "-".clone() } else { "".clone() }
+    let txt: str = "$whole"
+    let grouped: str = ""
+    let n: u64 = txt.len()
+    let i: u64 = 0
+    while i < n {
+        if i > 0 && (n - i) % 3 == 0 {
+            grouped.push(",")
+        }
+        grouped.push(txt[i..i + 1].clone())
+        i += 1
+    }
+    "$neg$grouped.$frac"
+}
+
+/// number_format(x, 0) — بفواصل وبدون كسور (نتائج الأهداف).
+fn fmt_int_mad(cents: i64) -> str {
+    let v: i64 = cents / 100
+    let neg: str = if v < 0 { "-".clone() } else { "".clone() }
+    let abs: i64 = if v < 0 { 0 - v } else { v }
+    let txt: str = "$abs"
+    let out: str = ""
+    let n: u64 = txt.len()
+    let i: u64 = 0
+    while i < n {
+        if i > 0 && (n - i) % 3 == 0 {
+            out.push(",")
+        }
+        out.push(txt[i..i + 1].clone())
+        i += 1
+    }
+    "$neg$out"
 }

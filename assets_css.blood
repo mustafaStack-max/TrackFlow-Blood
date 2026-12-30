@@ -292,6 +292,19 @@ main.content { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 @keyframes tcBar { from { width: 100%; } to { width: 0%; } }
 
 /* ── لوحة البحث ── */
+.palette-in { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--b); padding: 0 16px; }
+.palette-in input { height: 48px; flex: 1; background: transparent; border: none; outline: none; color: var(--t1); font-family: inherit; font-size: .8rem; }
+.pal-esc { border: 1px solid var(--b); color: var(--t4); font-size: .58rem; padding: 2px 6px; background: none; cursor: pointer; }
+.pal-quick-lbl { font-size: .58rem; letter-spacing: 2px; color: var(--t4); margin-bottom: 10px; }
+.pal-quick-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pal-quick-grid a { border: 1px solid var(--b); color: var(--t2); background: var(--card2); padding: 10px 12px; font-size: .72rem; text-decoration: none; text-align: start; font-family: inherit; transition: background .15s; }
+.pal-quick-grid a:hover { background: rgba(255,255,255,.04); }
+.pal-hint { font-size: .56rem; color: var(--t4); margin-top: 12px; }
+.p-res { display: flex; align-items: center; justify-content: space-between; gap: 12px; border: 1px solid var(--b); background: var(--card2); padding: 10px 12px; text-decoration: none; transition: background .15s; }
+.p-res:hover { background: rgba(255,255,255,.04); }
+.p-t { display: block; font-size: .74rem; font-weight: 500; color: var(--t1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-s { display: block; font-size: .56rem; color: var(--t4); }
+.p-k { border: 1px solid var(--b); color: var(--cyan); font-size: .54rem; padding: 2px 6px; flex-shrink: 0; }
 .palette-wrap { position: fixed; inset: 0; z-index: 150; background: rgba(2, 8, 5, .7); backdrop-filter: blur(4px); display: flex; align-items: flex-start; justify-content: center; padding: 11vh 16px; }
 .palette { width: 100%; max-width: 590px; background: var(--card); border: 1px solid var(--bHot); border-radius: 0; overflow: hidden; box-shadow: var(--shadow); }
 .palette-in { display: flex; gap: 10px; align-items: center; padding: 15px 18px; border-bottom: 1px solid var(--b); }
