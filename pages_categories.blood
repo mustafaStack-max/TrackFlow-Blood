@@ -17,14 +17,18 @@ pub struct CategoryRow {
 }
 
 /// كل التصنيفات المتاحة للمستخدم (نظامية + شخصية) مرتبة بالاستخدام.
-pub fn categories_of(user_id: i64) -> std.Vec<CategoryRow> needs { sql.Db } fails { sql.Error } {
+pub fn categories_of(user_id: i64) -> std.Vec<CategoryRow> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    // withCount: عمليات الشهر الحالي فقط (usage_count في الأصل)
+    let month_start: str = "${now_year()}-${p2(now_month())}-01"
+    let month_end_day: u32 = std.time.days_in_month(now_year(), std.time.Month.check(now_month().to_u8()) ?? std.time.Month(1)).to_u32()
+    let month_end: str = "${now_year()}-${p2(now_month())}-${p2(month_end_day)}"
     sql.query_as<CategoryRow>(
-        "SELECT c.id, c.name, c.icon, c.color_hex, c.is_system, (SELECT COUNT(*) FROM transactions t WHERE t.category_id = c.id AND t.user_id = ? AND t.deleted_at IS NULL AND t.transaction_date >= date('now', '-90 day')) AS usage_90d, COALESCE((SELECT MAX(t.transaction_date) FROM transactions t WHERE t.category_id = c.id AND t.user_id = ? AND t.deleted_at IS NULL), '') AS last_used FROM categories c WHERE (c.is_system = 1 OR c.user_id = ?) AND c.deleted_at IS NULL ORDER BY c.is_system DESC, c.name",
-        [sql.int(user_id), sql.int(user_id), sql.int(user_id)],
+        "SELECT c.id, c.name, c.icon, c.color_hex, c.is_system, (SELECT COUNT(*) FROM transactions t WHERE t.category_id = c.id AND t.user_id = ? AND t.deleted_at IS NULL AND t.transaction_date >= ? AND t.transaction_date <= ?) AS usage_90d, COALESCE((SELECT MAX(t.transaction_date) FROM transactions t WHERE t.category_id = c.id AND t.user_id = ? AND t.deleted_at IS NULL), '') AS last_used FROM categories c WHERE (c.is_system = 1 OR c.user_id = ?) AND c.deleted_at IS NULL ORDER BY usage_90d DESC, c.name",
+        [sql.int(user_id), sql.text(month_start), sql.text(month_end), sql.int(user_id), sql.int(user_id)],
     )?
 }
 
-pub fn page_categories(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+pub fn page_categories(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
     let .Some(user) = ctx.user else {
         return redirect("/login")
     }
@@ -38,15 +42,48 @@ pub fn page_categories(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql
     html_response(200, page)
 }
 
+/// أيقونات التصنيفات — CAT_ICONS حرفيًا من categories.jsx.
+pub fn cat_icon_svg(key: str, size: str) -> str {
+    let common: str = "fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\""
+    let svg: str = match key {
+        "food" => "<path d=\"M5 3v14M5 10h2M13 3c1.5 0 3 1.5 3 3.5V10c0 1-.8 1.8-1.8 1.8H13V17\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+        "shopping" => "<path d=\"M5 6h10l1 11H4L5 6z\" stroke-linejoin=\"round\"/><path d=\"M7 6a3 3 0 0 1 6 0\" stroke-linecap=\"round\"/>"
+        "transport" => "<rect x=\"3\" y=\"6\" width=\"14\" height=\"8\" rx=\"1.5\"/><circle cx=\"7\" cy=\"14\" r=\"1.5\"/><circle cx=\"13\" cy=\"14\" r=\"1.5\"/><path d=\"M3 10h14\" stroke-linecap=\"round\"/>"
+        "health" => "<path d=\"M10 17s-6-4.5-6-8.5a3.5 3.5 0 0 1 6-2.5 3.5 3.5 0 0 1 6 2.5c0 4-6 8.5-6 8.5z\" stroke-linejoin=\"round\"/>"
+        "home" => "<path d=\"M3 10l7-7 7 7v7a1 1 0 0 1-1 1h-4v-5H8v5H4a1 1 0 0 1-1-1v-7z\" stroke-linejoin=\"round\"/>"
+        "bills" => "<rect x=\"3\" y=\"4\" width=\"14\" height=\"12\" rx=\"1\"/><path d=\"M7 8h6M7 11h4\" stroke-linecap=\"round\"/>"
+        "fun" => "<circle cx=\"10\" cy=\"10\" r=\"7\"/><path d=\"M7 8h1M12 8h1M7 12s1.5 2 3 2 3-2 3-2\" stroke-linecap=\"round\"/>"
+        "education" => "<path d=\"M2 8l8-4 8 4-8 4-8-4z\" stroke-linejoin=\"round\"/><path d=\"M5 9.5v4.5c0 1 2.2 2 5 2s5-1 5-2V9.5\" stroke-linecap=\"round\"/>"
+        "salary" => "<rect x=\"2\" y=\"5\" width=\"16\" height=\"11\" rx=\"1.5\"/><path d=\"M2 9h16\" stroke-linecap=\"round\"/><circle cx=\"14\" cy=\"12.5\" r=\"1\" fill=\"currentColor\" stroke=\"none\"/>"
+        "savings" => "<path d=\"M3 11c0-3 2-6 7-6s7 3 7 6v1H3v-1z\" stroke-linejoin=\"round\"/><circle cx=\"6\" cy=\"9\" r=\"0.7\" fill=\"currentColor\" stroke=\"none\"/><path d=\"M5 14v2M15 14v2\" stroke-linecap=\"round\"/>"
+        "travel" => "<path d=\"M10 2l1.5 6h6L12 11l1.5 6L10 13.5 6.5 17 8 11 2.5 8h6z\" stroke-linejoin=\"round\"/>"
+        "gift" => "<rect x=\"3\" y=\"8\" width=\"14\" height=\"9\" rx=\"1\"/><path d=\"M10 8v9M3 11.5h14M7 8a2 2 0 1 1 3-3M13 8a2 2 0 1 0-3-3\" stroke-linecap=\"round\"/>"
+        "invest" => "<path d=\"M3 16V6M7 16V9M11 16V4M15 16v-7\" stroke-linecap=\"round\"/><path d=\"M3 6l4 3 4-5 4 3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+        _ => "<circle cx=\"10\" cy=\"10\" r=\"7\"/><path d=\"M10 6v4l3 2\" stroke-linecap=\"round\"/>"
+    }
+    "<svg width=\"$size\" height=\"$size\" viewBox=\"0 0 20 20\" $common>$svg</svg>"
+}
+
+/// مفاتيح الأيقونات الـ13 (ICON_KEYS بلا default).
+pub const CAT_ICON_KEYS: std.Vec<str> = ["food", "shopping", "transport", "health", "home", "bills", "fun", "education", "salary", "savings", "travel", "gift", "invest"].to_vec()
+
 fn build_categories_page(rows: std.Vec<CategoryRow>, user_id: i64, search: str, ftype: str, csrf: str) -> str needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let _ = user_id
     let plus_ic: str = icon("plus")
     let search_ic: str = icon("search")
-    let shield_ic: str = icon("shield")
-    let palette_ic: str = icon("palette")
-    let s: str = page_head("التصنيفات", "نظامية مشتركة + تصنيفاتك الخاصة", "<button class=\"btn btn-primary\" data-open=\"catModal\">$plus_ic تصنيف جديد</button>")
+    let shield_ic: str = "<svg width=\"11\" height=\"11\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M10 2l7 3v5c0 4-3 7-7 8-4-1-7-4-7-8V5l7-3z\" stroke-linejoin=\"round\"/></svg>"
+    let palette_ic: str = "<svg width=\"14\" height=\"14\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M10 2a8 8 0 1 0 0 16c1.5 0 2-1 2-2s-1-1.5-1-2.5 1-1.5 2.5-1.5H15a3 3 0 0 0 3-3 8 8 0 0 0-8-7z\" stroke-linejoin=\"round\"/><circle cx=\"7\" cy=\"8\" r=\"1\" fill=\"currentColor\" stroke=\"none\"/><circle cx=\"12\" cy=\"7\" r=\"1\" fill=\"currentColor\" stroke=\"none\"/><circle cx=\"14\" cy=\"10\" r=\"1\" fill=\"currentColor\" stroke=\"none\"/></svg>"
+    let trend_ic: str = "<svg width=\"10\" height=\"10\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><path d=\"M3 15l5-5 3 3 6-7M13 6h4v4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+    let gear_ic: str = icon("gear")
+    let trash_ic: str = icon("trash")
+    let close_ic: str = "<svg width=\"14\" height=\"14\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><path d=\"M5 5l10 10M15 5L5 15\" stroke-linecap=\"round\"/></svg>"
+    let s: str = page_head("إدارة التصنيفات", "نظّم معاملاتك في فئات — أضف خاصة بك أو استعمل فئات النظام", "<button class=\"btn btn-primary\" data-open=\"catModal\">$plus_ic تصنيف جديد</button>")
+    // الإحصاءات (count)
     let sys_count: i64 = 0
     let user_count: i64 = 0
     let total_usage: i64 = 0
+    let top_id: i64 = -1
+    let top_usage: i64 = 0
     for i in 0..rows.len() {
         let r: CategoryRow = rows.get(i) ?? CategoryRow {
             id: 0, name: "", icon: "", color_hex: "", is_system: 1, usage_90d: 0, last_used: "",
@@ -57,20 +94,29 @@ fn build_categories_page(rows: std.Vec<CategoryRow>, user_id: i64, search: str, 
             user_count += 1
         }
         total_usage += r.usage_90d
+        if r.usage_90d > top_usage {
+            top_usage = r.usage_90d
+            top_id = r.id
+        }
     }
-    // شريط الإحصائيات — مطابق للصفحة الأصلية
-    s.push("<div class=\"statsbar\">\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--cyan)\"></i>إجمالي التصنيفات</div><div class=\"cv mono\">${rows.len()}</div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--green)\"></i>تصنيفات النظام</div><div class=\"cv mono\" style=\"color:var(--green)\">$sys_count</div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--gold)\"></i>تصنيفات مخصصة</div><div class=\"cv mono\" style=\"color:var(--gold)\">$user_count</div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--red)\"></i>إجمالي الاستخدام</div><div class=\"cv mono\">$total_usage</div></div>\n</div>\n")
+    s.push("<div class=\"statsbar\">\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--cyan)\"></i>إجمالي التصنيفات</div><div class=\"cv mono\">${rows.len()}</div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--green)\"></i>تصنيفات النظام</div><div class=\"cv mono\">$sys_count</div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--gold)\"></i>تصنيفات مخصصة</div><div class=\"cv mono\">$user_count</div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--red)\"></i>إجمالي الاستخدام</div><div class=\"cv mono\">$total_usage</div></div>\n</div>\n")
     // شريط البحث والفلاتر — الكل / النظام / مخصص
     let filters: std.Vec<(str, str)> = [("all".clone(), "الكل".clone()), ("system".clone(), "النظام".clone()), ("custom".clone(), "مخصص".clone())].to_vec()
     let filters_html: str = ""
     for i in 0..filters.len() {
         let (key, lbl): (str, str) = filters.get(i) ?? ("all".clone(), "الكل".clone())
+        let ic: str = if key == "system" { shield_ic.clone() } else if key == "custom" { palette_ic.clone() } else { "".clone() }
         let on: str = if key == ftype || (key == "all" && ftype.len() == 0) { " style=\"border-color:var(--green);color:var(--void);background:var(--green)\"" } else { " style=\"border-color:var(--b);color:var(--t3)\"" }
         let href: str = if key == "all" { "/categories".clone() } else { "/categories?type=$key".clone() }
-        filters_html.push("<a href=\"$href\" class=\"ar acc-filter\"$on>$lbl</a>")
+        filters_html.push("<a href=\"$href\" class=\"ar acc-filter\"$on>$ic $lbl</a>")
     }
     let search_val: str = esc(search)
-    s.push("<div class=\"acc-toolbar\">\n<form method=\"get\" action=\"/categories\" style=\"display:flex;align-items:center;gap:8px;border:1px solid var(--b);background:var(--card2);padding:9px 12px;flex:1;min-width:220px\">\n<span style=\"color:var(--t4);display:grid;place-items:center\">$search_ic</span>\n<input type=\"text\" name=\"q\" value=\"$search_val\" placeholder=\"ابحث في التصنيفات...\" class=\"ar\" style=\"flex:1;background:transparent;border:none;outline:none;color:var(--t1);font-size:.78rem\">\n<button type=\"submit\" class=\"mono\" style=\"background:none;border:none;color:var(--green);cursor:pointer;font-size:.62rem;letter-spacing:2px\">GO</button>\n</form>\n<div style=\"display:flex;flex-wrap:wrap;gap:6px\">$filters_html</div>\n</div>\n")
+    let clear_btn: str = if search.len() > 0 {
+        "<a href=\"/categories\" style=\"color:var(--t4);display:grid;place-items:center\" title=\"مسح\">$close_ic</a>"
+    } else {
+        ""
+    }
+    s.push("<div class=\"acc-toolbar\">\n<form method=\"get\" action=\"/categories\" style=\"display:flex;align-items:center;gap:8px;border:1px solid var(--b);background:var(--card2);padding:9px 12px;flex:1;min-width:220px\">\n<span style=\"color:var(--t4);display:grid;place-items:center\">$search_ic</span>\n<input type=\"text\" name=\"q\" value=\"$search_val\" placeholder=\"ابحث في التصنيفات...\" class=\"ar\" style=\"flex:1;background:transparent;border:none;outline:none;color:var(--t1);font-size:.78rem\">\n$clear_btn\n<button type=\"submit\" class=\"mono\" style=\"background:none;border:none;color:var(--green);cursor:pointer;font-size:.62rem;letter-spacing:2px\">GO</button>\n</form>\n<div style=\"display:flex;flex-wrap:wrap;gap:6px\">$filters_html</div>\n</div>\n")
     // فلترة
     let shown: std.Vec<CategoryRow> = Vec.new<CategoryRow>()
     let q_low: str = search.lower()
@@ -84,7 +130,7 @@ fn build_categories_page(rows: std.Vec<CategoryRow>, user_id: i64, search: str, 
         if ftype == "custom" && r.is_system == 1 {
             continue
         }
-        if search.len() > 0 && !r.name.lower().contains(q_low) {
+        if search.len() > 0 && !r.name.lower().contains(q_low) && !r.icon.lower().contains(q_low) {
             continue
         }
         shown.push(r.clone())
@@ -94,7 +140,7 @@ fn build_categories_page(rows: std.Vec<CategoryRow>, user_id: i64, search: str, 
         if search.len() > 0 {
             s.push("<div class=\"acc-dashed\"><div class=\"mono empty-line\">// لا توجد نتائج مطابقة //</div></div>")
         } else {
-            s.push("<div class=\"acc-dashed\"><div class=\"mono empty-line\">// لا توجد تصنيفات //</div><button class=\"btn btn-primary\" type=\"button\" data-open=\"catModal\" style=\"margin-top:14px\">$plus_ic أضف أول تصنيف</button></div>")
+            s.push("<div class=\"acc-dashed\"><div class=\"mono empty-line\">// لا توجد تصنيفات في هذا القسم //</div></div>")
         }
     } else {
         s.push("<div class=\"grid g4\">\n")
@@ -102,26 +148,30 @@ fn build_categories_page(rows: std.Vec<CategoryRow>, user_id: i64, search: str, 
             let r: CategoryRow = shown.get(i) ?? CategoryRow {
                 id: 0, name: "", icon: "", color_hex: "", is_system: 1, usage_90d: 0, last_used: "",
             }
-            let ic_key: str = category_icon_key(r.icon)
-            let cat_ic: str = icon(ic_key)
-            let sys_pill: str = if r.is_system == 1 { "<span class=\"pill cyan\">$shield_ic نظامي</span>" } else { "<span class=\"pill gold\">$palette_ic مخصص</span>" }
-            let usage_lbl: str = if r.usage_90d > 0 { "${r.usage_90d} عملية · آخر 90 يوم" } else { "لا استخدام حديث" }
+            let cat_ic: str = cat_icon_svg(r.icon, "16")
+            let color: str = if r.color_hex.len() == 7 { r.color_hex.clone() } else { "#00e676".clone() }
+            let sys_shield: str = if r.is_system == 1 { "<span style=\"color:var(--t4);display:inline-flex;flex-shrink:0\">$shield_ic</span>" } else { "" }
+            let top_badge: str = if r.id == top_id && r.usage_90d > 0 {
+                "<span class=\"mono cat-top\">$trend_ic TOP</span>"
+            } else {
+                ""
+            }
+            let pct: i64 = if top_usage > 0 { r.usage_90d * 100 / top_usage } else { 0 }
             let edit_btn: str = if r.is_system == 0 {
-                let gear_ic: str = icon("gear")
                 "<button class=\"icon-btn\" data-open=\"catEdit${r.id}\" title=\"تعديل\">$gear_ic</button>"
             } else {
                 ""
             }
             let del_btn: str = if r.is_system == 0 {
-                "<form method=\"POST\" action=\"/categories/${r.id}/delete\" data-confirm=\"حذف التصنيف؟ ستصبح معاملاته «غير مصنفة».\" data-cmsg=\"هل تريد حذف التصنيف:\" data-csubject=\"${esc(r.name)}\" data-cscolor=\"${r.color_hex}\" data-cwarn=\"هذا الإجراء لا يمكن التراجع عنه. العمليات المرتبطة بهذا التصنيف ستبقى لكنها لن تظهر تحت أي فئة.\" style=\"margin-top:8px\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-danger btn-sm\" type=\"submit\">حذف</button></form>"
+                "<form method=\"POST\" action=\"/categories/${r.id}/delete\" data-confirm=\"حذف التصنيف؟\" data-cmsg=\"هل تريد حذف التصنيف:\" data-csubject=\"${esc(r.name)}\" data-cscolor=\"$color\" data-cwarn=\"هذا الإجراء لا يمكن التراجع عنه. العمليات المرتبطة بهذا التصنيف ستبقى لكنها لن تظهر تحت أي فئة.\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"icon-btn del\" type=\"submit\" title=\"حذف\">$trash_ic</button></form>"
             } else {
                 ""
             }
             let modal: str = if r.is_system == 0 { category_edit_modal(r.clone(), csrf) } else { "" }
-            s.push("<div class=\"card\">\n<div class=\"card-h\"><div class=\"card-t\"><span class=\"cat-dot\" style=\"background:${r.color_hex};width:14px;height:14px\"></span> $cat_ic ${esc(r.name)}</div>$edit_btn</div>\n<div>$sys_pill <span class=\"pill gray\">$usage_lbl</span></div>\n$del_btn\n</div>\n$modal\n")
+            s.push("<div class=\"cat-card\">\n<div style=\"display:flex;align-items:flex-start;gap:12px\">\n<span class=\"cat-ic\" style=\"background:${color}14;color:$color\">$cat_ic</span>\n<div style=\"min-width:0;flex:1\">\n<div style=\"display:flex;align-items:center;gap:6px\"><span class=\"head-font cat-name\">${esc(r.name)}</span>$sys_shield</div>\n<div class=\"mono cat-usage\">${r.usage_90d} عملية</div>\n</div>\n<div style=\"display:flex;gap:6px;flex-shrink:0\">$edit_btn$del_btn</div>\n$top_badge\n</div>\n<div class=\"cat-bar\"><i style=\"width:$pct%;background:$color;opacity:.75\"></i></div>\n</div>\n$modal\n")
         }
-        // بطاقة إضافة جديدة
-        s.push("<button type=\"button\" class=\"acc-add-card\" onclick=\"tfOpen('catModal')\" style=\"min-height:150px\">\n<span style=\"color:var(--green);opacity:.6\">$plus_ic</span>\n<span class=\"ar\" style=\"font-weight:700;color:var(--green);font-size:.85rem\">تصنيف جديد</span>\n<span class=\"mono\" style=\"font-size:.55rem;letter-spacing:1px;color:var(--t4)\">SYSTEM · CUSTOM</span>\n</button>\n")
+        // بطاقة إضافة جديدة — إطار متقطع محايد
+        s.push("<button type=\"button\" class=\"cat-add-card\" onclick=\"tfOpen('catModal')\">\n<span style=\"color:var(--t3);opacity:.7\">$plus_ic</span>\n<span class=\"ar\" style=\"font-weight:700;color:var(--t3);font-size:.82rem\">تصنيف جديد</span>\n</button>\n")
         s.push("</div>")
     }
     let modal_html: str = category_create_modal()
@@ -129,35 +179,41 @@ fn build_categories_page(rows: std.Vec<CategoryRow>, user_id: i64, search: str, 
     s
 }
 
-/// اختيار الأيقونة (قائمة ثابتة كما في الأصل).
-fn icon_options(selected: str) -> str {
-    let icons: std.Vec<str> = ["cart", "bus", "receipt", "heart", "book", "game", "shirt", "wallet", "coins", "money"]
-    let out: str = ""
-    for i in 0..icons.len() {
-        let ic: str = icons.get(i) ?? "money"
-        let mark: str = if ic == selected { " selected" } else { "" }
-        out.push("<option value=\"$ic\"$mark>$ic</option>")
+/// مودال التصنيف (إنشاء/تعديل) — معاينة + شبكة أيقونات + لوحة ألوان.
+fn category_form_modal(modal_id: str, title: str, action: str, existing: Option<CategoryRow>, csrf: str) -> str {
+    let (name, ic, color): (str, str, str) = match existing {
+        .Some(r) => (esc(r.name), if r.icon.len() > 0 { r.icon.clone() } else { "default".clone() }, if r.color_hex.len() == 7 { r.color_hex.clone() } else { "#00e676".clone() })
+        .None => ("", "default".clone(), "#00e676".clone())
     }
-    out
-}
-
-fn category_fields(c: Option<CategoryRow>) -> str {
-    let (name, ic, color): (str, str, str) = match c {
-        .Some(r) => (esc(r.name), r.icon.clone(), r.color_hex.clone())
-        .None => ("", "cart", "#00e676")
+    // شبكة الأيقونات الـ13
+    let icon_cells: str = ""
+    for i in 0..CAT_ICON_KEYS.len() {
+        let key: str = CAT_ICON_KEYS.get(i) ?? "food"
+        let isv: str = cat_icon_svg(key, "16")
+        let active: str = if key == ic { " on" } else { "" }
+        icon_cells.push("<button type=\"button\" title=\"$key\" class=\"cat-ic-btn$active\" onclick=\"tfCatIcon('$modal_id','$key')\">$isv</button>")
     }
-    let opts: str = icon_options(ic)
-    "<div class=\"form-grid\">\n<div class=\"field\"><label>// الاسم</label><input name=\"name\" value=\"$name\" placeholder=\"مثال: قهوة الصباح\" required></div>\n<div class=\"field\"><label>// الأيقونة</label><select name=\"icon\">$opts</select></div>\n<div class=\"field\"><label>// اللون</label><input type=\"color\" name=\"color\" value=\"$color\" style=\"height:44px;padding:4px\"></div>\n</div>"
+    // لوحة الألوان الخمسة عشر
+    let swatches: str = ""
+    for i in 0..ACC_PALETTE.len() {
+        let c: str = ACC_PALETTE.get(i) ?? "#00e676"
+        let sel: str = if c == color { " sel" } else { "" }
+        let cs: str = "${c}"
+        swatches.push("<button type=\"button\" title=\"$c\" onclick=\"tfCatColor('$modal_id','$cs')\" class=\"acc-swatch$sel\"><i style=\"background:$c\"></i></button>")
+    }
+    let csrf_input: str = if csrf.len() > 0 { "<input type=\"hidden\" name=\"_token\" value=\"$csrf\">" } else { "" }
+    let submit_lbl: str = if existing is .Some { "// تحديث //" } else { "// حفظ //" }
+    let prev_ic: str = cat_icon_svg(ic, "20")
+    "<div class=\"overlay\" id=\"$modal_id\" style=\"display:none\"><div class=\"modal\" style=\"max-width:460px\"><div class=\"modal-h\"><h3>$title</h3><button class=\"x-btn\" onclick=\"tfClose('$modal_id')\">✕</button></div>\n<form method=\"POST\" action=\"$action\">$csrf_input\n<div class=\"acc-preview\" id=\"catPrev$modal_id\" data-icon=\"$ic\">\n<span class=\"cat-ic\" id=\"catPrevIc$modal_id\" style=\"width:48px;height:48px;background:${color}14;color:$color;border-radius:6px;align-items:center;justify-content:center;display:flex;flex-shrink:0\">$prev_ic</span>\n<div style=\"min-width:0;flex:1\">\n<div class=\"head-font acc-prev-name\" id=\"catPrevName$modal_id\">$name</div>\n<div class=\"mono\" id=\"catPrevIcon$modal_id\" style=\"font-size:.6rem;letter-spacing:1px;text-transform:uppercase\">$ic</div>\n</div>\n</div>\n<div class=\"field\"><label>// اسم التصنيف</label><input name=\"name\" id=\"catName$modal_id\" value=\"$name\" placeholder=\"مثال: رياضة، صحة، طعام...\" required oninput=\"tfCatPreview('$modal_id')\"></div>\n<div class=\"field\"><label>// الأيقونة</label><div class=\"cat-ic-grid\">$icon_cells</div><input type=\"hidden\" name=\"icon\" id=\"catIcon$modal_id\" value=\"$ic\"></div>\n<div class=\"field\"><label>// اللون</label><div class=\"acc-palette\">$swatches</div><input type=\"text\" name=\"color_hex\" id=\"catColor$modal_id\" value=\"$color\" oninput=\"tfCatPreview('$modal_id')\" class=\"mono\" style=\"text-transform:uppercase;font-size:.7rem;margin-top:6px\"></div>\n<button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">$submit_lbl</button>\n</form></div></div>"
 }
 
 fn category_create_modal() -> str {
-    let fields: str = category_fields(.None)
-    "<div class=\"overlay\" id=\"catModal\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>تصنيف جديد</h3><button class=\"x-btn\" onclick=\"tfClose('catModal')\">✕</button></div>\n<form method=\"POST\" action=\"/categories\">$fields<button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">إضافة التصنيف</button></form></div></div>"
+    category_form_modal("catModal", "تصنيف جديد", "/categories", .None, "")
 }
 
 fn category_edit_modal(move r: CategoryRow, csrf: str) -> str {
-    let fields: str = category_fields(.Some(r.clone()))
-    "<div class=\"overlay\" id=\"catEdit${r.id}\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>تعديل التصنيف</h3><button class=\"x-btn\" onclick=\"tfClose('catEdit${r.id}')\">✕</button></div>\n<form method=\"POST\" action=\"/categories/${r.id}/update\">$fields<input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">حفظ</button></form></div></div>"
+    let title: str = "تعديل: ${esc(r.name)}"
+    category_form_modal("catEdit${r.id}", title, "/categories/${r.id}/update", .Some(r), csrf)
 }
 
 pub fn handle_category_store(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
@@ -178,7 +234,7 @@ pub fn handle_category_store(req: http.Request, ctx: Ctx) -> http.Response needs
         "INSERT INTO categories(user_id, name, icon, color_hex, is_system, created_at, updated_at) VALUES(?, ?, ?, ?, 0, ?, ?)",
         [sql.int(user.id), sql.text(name), sql.text(form_str(pairs, "icon")), sql.text(form_str(pairs, "color")), sql.text(stamp), sql.text(stamp)],
     )?
-    back_with_ok(ctx, "/categories", "تم إنشاء التصنيف")?
+    back_with_ok(ctx, "/categories", "تم إنشاء التصنيف بنجاح")?
 }
 
 pub fn handle_category_update(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
@@ -204,9 +260,9 @@ pub fn handle_category_update(req: http.Request, ctx: Ctx) -> http.Response need
     let stamp: str = now_stamp()
     let _ = sql.exec(
         "UPDATE categories SET name = ?, icon = ?, color_hex = ?, updated_at = ? WHERE id = ?",
-        [sql.text(name), sql.text(form_str(pairs, "icon")), sql.text(form_str(pairs, "color")), sql.text(stamp), sql.int(id)],
+        [sql.text(name), sql.text(form_str(pairs, "icon")), sql.text(form_str(pairs, "color_hex")), sql.text(stamp), sql.int(id)],
     )?
-    back_with_ok(ctx, "/categories", "تم تحديث التصنيف")?
+    back_with_ok(ctx, "/categories", "تم تحديث التصنيف بنجاح")?
 }
 
 pub fn handle_category_destroy(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
@@ -234,5 +290,5 @@ pub fn handle_category_destroy(req: http.Request, ctx: Ctx) -> http.Response nee
     let _ = sql.exec("UPDATE categories SET deleted_at = ?, updated_at = ? WHERE id = ?", [sql.text(stamp), sql.text(stamp), sql.int(id)])?
     // معاملات هذا التصنيف تصبح غير مصنفة
     let _ = sql.exec("UPDATE transactions SET category_id = NULL WHERE category_id = ?", [sql.int(id)])?
-    back_with_ok(ctx, "/categories", "تم حذف التصنيف")?
+    back_with_ok(ctx, "/categories", "تم حذف التصنيف بنجاح")?
 }

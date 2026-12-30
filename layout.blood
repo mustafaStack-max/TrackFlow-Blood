@@ -135,7 +135,7 @@ fn accounts_txt(n: i64) -> str {
 
 /// الهيكل الكامل للصفحات الداخلية (الشريط الجانبي + الرأس + المحتوى + الإضافة السريعة).
 pub fn app_shell(active: str, title: str, user: UserInfo, net_worth_cents: i64, accounts_count: i64, tx_count: i64, csrf: str, flash: str, flash_type: str, content: str) -> str
-    needs { sql.Db }
+    needs { sql.Db, std.sys.Clock }
     fails { sql.Error }
 {
     let flash_html: str = if flash.len() > 0 {
@@ -202,7 +202,7 @@ pub fn app_shell(active: str, title: str, user: UserInfo, net_worth_cents: i64, 
 }
 
 /// مودال «عملية سريعة» الكامل (QuickAddTransaction.jsx): وضعا معاملة وتحويل.
-pub fn quick_add_modal_html(user_id: i64, csrf: str) -> str needs { sql.Db } fails { sql.Error } {
+pub fn quick_add_modal_html(user_id: i64, csrf: str) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let cats: std.Vec<CategoryRow> = categories_of(user_id)?
     let accs: std.Vec<AccountRow> = accounts_of(user_id)?
     let csrf_input: str = if csrf.len() > 0 { "<input type=\"hidden\" name=\"_token\" value=\"$csrf\">" } else { "" }

@@ -910,6 +910,19 @@ svg.chart text { font-family: "Share Tech Mono", monospace; }
 .flow-legend .legend-it:hover { filter: brightness(1.2); }
 .fh-grid { display: grid; gap: 20px; grid-template-columns: 1fr; }
 @media (min-width: 1024px) { .fh-grid { grid-template-columns: 1.4fr 1fr; } }
+.cat-card { position: relative; padding: 16px; transition: all .2s; background: var(--card2); border: 1px solid var(--b); }
+.cat-card:hover { border-color: var(--bHot); transform: translateY(-1px); }
+.cat-ic { width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; border-radius: 6px; flex-shrink: 0; }
+.cat-name { font-size: .92rem; font-weight: 700; color: var(--t1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cat-usage { font-size: .6rem; color: var(--t4); margin-top: 2px; }
+.cat-bar { margin-top: 12px; height: 4px; border-radius: 999px; overflow: hidden; background: rgba(255, 255, 255, .12); }
+.cat-bar i { display: block; height: 100%; border-radius: 999px; transition: all .5s; }
+.cat-top { display: inline-flex; align-items: center; gap: 4px; font-size: .52rem; font-weight: 700; letter-spacing: 1px; padding: 2px 6px; border: 1px solid rgba(255, 171, 0, .4); color: var(--amber); background: rgba(255, 171, 0, .08); flex-shrink: 0; }
+.cat-add-card { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 120px; border: 2px dashed rgba(120, 143, 128, .35); background: none; cursor: pointer; padding: 16px; transition: all .15s; font-family: inherit; }
+.cat-add-card:hover { background: rgba(255, 255, 255, .03); border-color: rgba(120, 143, 128, .6); }
+.cat-ic-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; border: 1px solid var(--b); background: var(--card2); padding: 8px; }
+.cat-ic-btn { display: flex; align-items: center; justify-content: center; aspect-ratio: 1 / 1; border: 1px solid var(--b); background: transparent; color: var(--t3); cursor: pointer; border-radius: 2px; padding: 0; transition: all .15s; }
+.cat-ic-btn.on { border-color: #00e676; background: rgba(0, 230, 118, .08); color: #00e676; }
 .acc-type-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
 .acc-type-btn { display: flex; flex-direction: column; align-items: center; border: 1px solid var(--b); background: var(--card2); color: var(--t3); padding: 10px 4px; cursor: pointer; transition: all .15s; font-family: inherit; }
 .acc-type-btn.on { border-color: #00e676; background: rgba(0,230,118,.08); color: #00e676; }

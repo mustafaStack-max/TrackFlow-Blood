@@ -812,6 +812,40 @@ pub const APP_JS: str = r###"(function () {
     fr.readAsText(f);
   });
 
+  /* ── التصنيفات: أيقونة/لون/معاينة حية ── */
+  window.tfCatIcon = function (mid, key) {
+    var box = $("#catPrev" + mid), inp = $("#catIcon" + mid);
+    if (inp) { inp.value = key; }
+    if (box) { box.setAttribute("data-icon", key); }
+    $$(".cat-ic-btn").forEach(function (b) {
+      var on = b.getAttribute("title") === key;
+      b.classList.toggle("on", on);
+    });
+    tfCatPreview(mid);
+  };
+  window.tfCatColor = function (mid, c) {
+    var inp = $("#catColor" + mid);
+    if (inp) { inp.value = c; }
+    tfCatPreview(mid);
+  };
+  window.tfCatPreview = function (mid) {
+    var box = $("#catPrev" + mid), nameI = $("#catName" + mid), colorI = $("#catColor" + mid), iconI = $("#catIcon" + mid);
+    if (!box) { return; }
+    var color = (colorI && colorI.value) || "#00e676";
+    var icon = (iconI && iconI.value) || "default";
+    var name = nameI ? nameI.value : "";
+    var nameEl = $("#catPrevName" + mid), iconEl = $("#catPrevIcon" + mid), icEl = $("#catPrevIc" + mid);
+    if (nameEl) { nameEl.textContent = name || "اسم التصنيف"; }
+    if (iconEl) { iconEl.textContent = icon; iconEl.style.color = color; }
+    if (icEl) { icEl.style.background = color + "14"; icEl.style.color = color; }
+    $$(".cat-ic-btn").forEach(function (b) {
+      var on = b.getAttribute("title") === icon;
+      b.style.borderColor = on ? color : "var(--b)";
+      b.style.background = on ? color + "15" : "transparent";
+      b.style.color = on ? color : "var(--t3)";
+    });
+  };
+
   /* ── الحسابات: نوع/لون/معاينة حية ── */
   window.tfAccType = function (mid, btn) {
     var box = $("#accPrev" + mid);
