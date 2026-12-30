@@ -21,7 +21,7 @@
 المتطلبات: [Blood](https://github.com/anomalyco/blood) v0.0.26+ و `clang` (19+) في `BLOOD_CC`.
 
 ```bash
-blood pkg sync
+blood pkg fetch
 blood check          # فحص الأنواع
 blood test           # 12 اختباراً (نواة/مصادقة/جلسات)
 blood build --dev trackflow.main -o trackflow   # بناء
