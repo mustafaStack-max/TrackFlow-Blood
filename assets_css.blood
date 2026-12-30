@@ -846,7 +846,18 @@ svg.chart text { font-family: "Share Tech Mono", monospace; }
 .impact-row:last-child { border-bottom: none; }
 .impact-row span { color: var(--t3); }
 .impact-row b { font-size: .7rem; }
-.copy-btn { cursor: pointer; border-radius: 0; align-self: flex-start; }
+/* نقطة GEMINI CONNECTED النابضة */
+.pulse-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--green); animation: npPulse 1.6s infinite; }
+/* نقطة ping للحالة الفارغة */
+.ping-dot { animation: tfPing 1.1s infinite; }
+@keyframes tfPing { 0% { transform: scale(1); opacity: .85; } 75%, 100% { transform: scale(2.1); opacity: 0; } }
+/* زر النسخ: يظهر عند المرور على الرسالة */
+.msg-row .copy-btn { cursor: pointer; border-radius: 0; align-self: flex-start; }
+.msg-row:hover .copy-btn { opacity: 1 !important; }
+/* مسار الأدوات */
+.tool-trail summary::-webkit-details-marker { display: none; }
+.tool-trail .chev { transition: transform .15s; }
+.tool-trail[open] .chev { transform: rotate(90deg); }
 .copy-btn:hover { color: var(--green); border-color: var(--green); }
 /* ماركداون داخل فقاعة المساعد */
 .msg-body.md p { margin: 0 0 8px; font-size: .8rem; line-height: 1.9; }

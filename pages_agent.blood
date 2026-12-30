@@ -125,14 +125,92 @@ pub fn page_agent_show(req: http.Request, ctx: Ctx, csrf: str) -> http.Response 
     html_response(200, page)
 }
 
+
+/// أيقونات SVG مطابقة للأصل (Components/Agent/icons.jsx).
+fn agent_icon(key: str) -> str {
+    match key {
+        "bot" => "<svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><rect x=\"5\" y=\"8\" width=\"14\" height=\"10\" rx=\"2\"/><path d=\"M12 8V5M9 13h.01M15 13h.01M9.5 16h5\" stroke-linecap=\"round\"/></svg>"
+        "bot20" => "<svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><rect x=\"5\" y=\"8\" width=\"14\" height=\"10\" rx=\"2\"/><path d=\"M12 8V5M9 13h.01M15 13h.01M9.5 16h5\" stroke-linecap=\"round\"/></svg>"
+        "bot40" => "<svg width=\"40\" height=\"40\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><rect x=\"5\" y=\"8\" width=\"14\" height=\"10\" rx=\"2\"/><path d=\"M12 8V5M9 13h.01M15 13h.01M9.5 16h5\" stroke-linecap=\"round\"/></svg>"
+        "user" => "<svg width=\"13\" height=\"13\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\"><circle cx=\"10\" cy=\"6.5\" r=\"3\"/><path d=\"M4 16.5c1.2-3 3.4-4.5 6-4.5s4.8 1.5 6 4.5\" stroke-linecap=\"round\"/></svg>"
+        "plus" => "<svg width=\"12\" height=\"12\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M10 4v12M4 10h12\" stroke-linecap=\"round\"/></svg>"
+        "check" => "<svg width=\"12\" height=\"12\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M5 10l3 3 7-7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+        "x" => "<svg width=\"12\" height=\"12\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M5 5l10 10M15 5L5 15\" stroke-linecap=\"round\"/></svg>"
+        "x10" => "<svg width=\"10\" height=\"10\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M5 5l10 10M15 5L5 15\" stroke-linecap=\"round\"/></svg>"
+        "trash" => "<svg width=\"11\" height=\"11\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M4 6h12M8 6V4h4v2M6 6l1 11h6l1-11\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+        "search" => "<svg width=\"12\" height=\"12\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\"><circle cx=\"9\" cy=\"9\" r=\"5\"/><path d=\"M13 13l4 4\" stroke-linecap=\"round\"/></svg>"
+        "copy" => "<svg width=\"11\" height=\"11\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><rect x=\"7\" y=\"7\" width=\"9\" height=\"9\" rx=\"1\"/><path d=\"M13 7V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h2\" stroke-linejoin=\"round\"/></svg>"
+        "shield" => "<svg width=\"14\" height=\"14\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\"><path d=\"M10 2l7 3v5c0 4.5-3 7.5-7 8-4-.5-7-3.5-7-8V5l7-3z\" stroke-linejoin=\"round\"/><path d=\"M7.5 10l1.8 1.8L13 8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+        "shield9" => "<svg width=\"9\" height=\"9\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\"><path d=\"M10 2l7 3v5c0 4.5-3 7.5-7 8-4-.5-7-3.5-7-8V5l7-3z\" stroke-linejoin=\"round\"/><path d=\"M7.5 10l1.8 1.8L13 8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+        "bolt" => "<svg width=\"9\" height=\"9\" viewBox=\"0 0 20 20\" fill=\"currentColor\"><path d=\"M11 2L4 12h5l-1 6 7-10h-5l1-6z\"/></svg>"
+        "chevron" => "<svg class=\"chev\" width=\"10\" height=\"10\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M7 4l6 6-6 6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+        "clock" => "<svg width=\"10\" height=\"10\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\"><circle cx=\"10\" cy=\"10\" r=\"7\"/><path d=\"M10 6v4l2.5 2\" stroke-linecap=\"round\"/></svg>"
+        "image" => "<svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\"><rect x=\"3\" y=\"3\" width=\"14\" height=\"14\" rx=\"1.5\"/><circle cx=\"7\" cy=\"7\" r=\"1.5\"/><path d=\"M3 13l4-4 3 3 2-2 5 5\" stroke-linejoin=\"round\"/></svg>"
+        "send" => "<svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><path d=\"M17 3L3 10l5 2 2 5 7-14z\" stroke-linejoin=\"round\"/></svg>"
+        _ => ""
+    }
+}
+
+/// صيغة عربية للعدد مع مفرد/مثنى/جمع (قواعد Carbon ar).
+fn ar_unit(n: i64, one: str, two: str, few: str, many: str) -> str {
+    if n == 1 {
+        return one.clone()
+    }
+    if n == 2 {
+        return two.clone()
+    }
+    if n >= 3 && n <= 10 {
+        return "$n $few"
+    }
+    return "$n $many"
+}
+
+/// وقت نسبي عربي مثل diffForHumans: «قبل ساعتين».
+pub fn ar_relative_time(stamp: str) -> str needs { std.sys.Clock } {
+    if stamp.len() < 19 {
+        return stamp.clone()
+    }
+    let date: std.time.Date = std.time.parse_date(stamp[0..10].clone()) ?? now_local().date
+    let hh: i64 = std.num.parse_i64(stamp[11..13].clone()) ?? 0
+    let mi: i64 = std.num.parse_i64(stamp[14..16].clone()) ?? 0
+    let ss: i64 = std.num.parse_i64(stamp[17..19].clone()) ?? 0
+    let target: i64 = std.time.days_from_civil(date) * 86400 + hh * 3600 + mi * 60 + ss
+    let diff: i64 = unix_now() + CASABLANCA_OFFSET - target
+    if diff <= 0 {
+        return "الآن"
+    }
+    if diff < 60 {
+        return "قبل $diff ثانية"
+    }
+    let mins: i64 = diff / 60
+    if mins < 60 {
+        return "قبل ${ar_unit(mins, "دقيقة", "دقيقتين", "دقائق", "دقيقة")}"
+    }
+    let hrs: i64 = mins / 60
+    if hrs < 24 {
+        return "قبل ${ar_unit(hrs, "ساعة", "ساعتين", "ساعات", "ساعة")}"
+    }
+    let days: i64 = hrs / 24
+    if days < 7 {
+        return "قبل ${ar_unit(days, "يوم", "يومين", "أيام", "يوماً")}"
+    }
+    if days < 30 {
+        return "قبل ${ar_unit(days / 7, "أسبوع", "أسبوعين", "أسابيع", "أسبوعاً")}"
+    }
+    if days < 365 {
+        return "قبل ${ar_unit(days / 30, "شهر", "شهرين", "أشهر", "شهراً")}"
+    }
+    return "قبل ${ar_unit(days / 365, "سنة", "سنتين", "سنوات", "سنة")}"
+}
+
 // ── بناء الواجهة ──
 
 fn build_agent_page(user: UserInfo, conv: Option<ConvRow>, csrf: str) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    let s: str = page_head("المساعد المالي الذكي", "اسألني عن أموالك — أقرأ أرقامك الحقيقية قبل أي رأي", "")
-    let robot_ic: str = icon("robot")
-    let help_ic: str = icon("help")
+    let s: str = page_head("المساعد المالي الذكي", "", "")
+    let robot_ic: str = agent_icon("bot20")
+    let new_ic: str = agent_icon("plus")
     // رأس الصفحة
-    s.push("<div class=\"card\" style=\"padding:0;overflow:hidden;margin-bottom:14px\">\n<div style=\"height:2px;background:linear-gradient(to right, var(--green), var(--cyan), var(--green))\"></div>\n<div style=\"display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px\">\n<div style=\"display:flex;align-items:center;gap:12px\">\n<div style=\"width:40px;height:40px;display:flex;align-items:center;justify-content:center;border:1px solid rgba(0,230,118,.35);background:rgba(0,230,118,.08);color:var(--green);box-shadow:0 0 16px rgba(0,230,118,.2)\">$robot_ic</div>\n<div>\n<div class=\"ar\" style=\"font-weight:700;font-size:1.05rem\">المساعد المالي الذكي</div>\n<div class=\"mono\" style=\"font-size:.58rem;letter-spacing:2px;color:var(--t4);margin-top:2px\">// AI AGENT // <span style=\"color:var(--green)\">GEMINI CONNECTED</span></div>\n</div>\n</div>\n<form method=\"post\" action=\"/agent\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<button class=\"btn btn-primary btn-sm\" type=\"submit\">+ محادثة جديدة</button>\n</form>\n</div>\n</div>\n")
+    s.push("<div class=\"card\" style=\"padding:0;overflow:hidden;margin-bottom:14px\">\n<div style=\"height:2px;background:linear-gradient(to right, var(--green), var(--cyan), var(--green))\"></div>\n<div style=\"display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px\">\n<div style=\"display:flex;align-items:center;gap:12px\">\n<div style=\"width:40px;height:40px;display:flex;align-items:center;justify-content:center;border:1px solid rgba(0,230,118,.35);background:rgba(0,230,118,.08);color:var(--green);box-shadow:0 0 16px rgba(0,230,118,.2)\">$robot_ic</div>\n<div>\n<div class=\"ar\" style=\"font-weight:700;font-size:1.05rem\">المساعد المالي الذكي</div>\n<div class=\"mono\" style=\"font-size:.58rem;letter-spacing:2px;color:var(--t4);margin-top:2px;display:flex;align-items:center;gap:8px\"><span>// AI AGENT //</span><span style=\"color:var(--green);display:inline-flex;align-items:center;gap:4px\"><span class=\"pulse-dot\"></span>GEMINI CONNECTED</span></div>\n</div>\n</div>\n<form method=\"post\" action=\"/agent\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<button class=\"btn btn-primary btn-sm\" type=\"submit\" style=\"display:flex;align-items:center;gap:6px;box-shadow:0 0 16px rgba(0,230,118,.27)\">$new_ic<span class=\"ar\" style=\"font-size:.7rem;font-weight:700\">محادثة جديدة</span></button>\n</form>\n</div>\n</div>\n")
     // الشبكة: قائمة + محادثة
     let sidebar: str = build_conversations_sidebar(user.id, conv, csrf)?
     s.push("<div class=\"grid agent-grid\">\n")
@@ -144,18 +222,22 @@ fn build_agent_page(user: UserInfo, conv: Option<ConvRow>, csrf: str) -> str nee
     }
     s.push(chat)
     s.push("</div>\n</div>\n")
-    s.push("<div class=\"card\" style=\"margin-top:14px;padding:10px 14px\">\n<div class=\"ar\" style=\"display:flex;gap:8px;align-items:center;color:var(--t3);font-size:.78rem\">$help_ic الوكيل يقرأ أرقامك الحقيقية قبل أي رأي — ولا ينفّذ أي تغيير دون موافقتك الصريحة عبر بطاقة خطة العمل.</div>\n</div>\n")
     s
 }
 
 fn build_conversations_sidebar(user_id: i64, active: Option<ConvRow>, csrf: str) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let convs: std.Vec<ConvRow> = conversations_of(user_id)?
+    let search_ic: str = agent_icon("search")
+    let shield_ic: str = agent_icon("shield9")
+    let trash_ic: str = agent_icon("trash")
     let s: str = "<div class=\"card agent-side\" style=\"padding:0\">\n"
-    s.push("<div style=\"border-bottom:1px solid var(--b);padding:8px\">\n<div style=\"display:flex;gap:8px;align-items:center;border:1px solid var(--b);background:var(--card2);padding:6px 8px\">\n<span style=\"color:var(--t4)\">🔍</span>\n<input id=\"convSearch\" type=\"text\" placeholder=\"ابحث في محادثاتك...\" class=\"ar\" style=\"flex:1;background:transparent;border:none;outline:none;color:var(--t1);font-size:.68rem\">\n</div>\n</div>\n")
+    s.push("<div style=\"border-bottom:1px solid var(--b);padding:8px\">\n<div style=\"display:flex;gap:8px;align-items:center;border:1px solid var(--b);background:var(--card2);padding:6px 8px\">\n<span style=\"color:var(--t4);display:inline-flex\">$search_ic</span>\n<input id=\"convSearch\" type=\"text\" placeholder=\"ابحث في محادثاتك...\" class=\"ar\" style=\"flex:1;background:transparent;border:none;outline:none;color:var(--t1);font-size:.68rem\">\n</div>\n</div>\n")
     s.push("<div class=\"mono\" style=\"display:flex;justify-content:space-between;border-bottom:1px solid var(--b);padding:6px 12px;font-size:.55rem;letter-spacing:2px;color:var(--t4)\"><span>// CONVERSATIONS</span><span>${convs.len()}</span></div>\n")
     s.push("<div id=\"convList\" style=\"max-height:52vh;overflow-y:auto\">\n")
     if convs.len() == 0 {
         s.push("<div class=\"ar\" style=\"padding:16px;text-align:center;font-size:.66rem;color:var(--t4)\">لا توجد محادثات بعد.</div>\n")
+    } else {
+        s.push("<div id=\"convNoResults\" class=\"ar\" style=\"display:none;padding:16px;text-align:center;font-size:.66rem;color:var(--t4)\">لا نتائج مطابقة.</div>\n")
     }
     let active_uuid: str = match active {
         .Some(c) => c.uuid
@@ -168,7 +250,7 @@ fn build_conversations_sidebar(user_id: i64, active: Option<ConvRow>, csrf: str)
         let is_active_str: str = if c.uuid == active_uuid { "active" } else { "" }
         let pending_n: i64 = pending_count_of_conversation(user_id, c.id)?
         let pending_badge: str = if pending_n > 0 {
-            "<div style=\"margin-top:6px\"><span class=\"badge-amber\">🛡 بانتظار موافقتك</span></div>\n"
+            "<div style=\"margin-top:6px\"><span class=\"badge-amber\">$shield_ic بانتظار موافقتك</span></div>\n"
         } else {
             ""
         }
@@ -181,19 +263,22 @@ fn build_conversations_sidebar(user_id: i64, active: Option<ConvRow>, csrf: str)
             .None => ""
         }
         let active_bar: str = if c.uuid == active_uuid { "<span style=\"position:absolute;top:0;bottom:0;right:0;width:2px;background:var(--green);box-shadow:0 0 8px var(--green)\"></span>\n" } else { "" }
-        let updated: str = c.updated_at[11..16].clone()
-        s.push("<div data-conv=\"$title_esc ${esc(updated)}\" class=\"conv-item $is_active_str\" style=\"position:relative\">\n$active_bar<a class=\"conv-link\" href=\"/agent/${c.uuid}\" style=\"display:block;padding:10px 16px 10px 12px\">\n<div style=\"display:flex;justify-content:space-between;gap:8px\"><span class=\"ar\" style=\"font-size:.7rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">$title_esc</span><span class=\"mono\" style=\"font-size:.5rem;color:var(--t4)\">$updated</span></div>\n$last_msg$pending_badge</a>\n<form method=\"post\" action=\"/agent/${c.uuid}/delete\" style=\"position:absolute;top:8px;left:8px\" data-confirm=\"حذف المحادثة نهائياً؟\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<button class=\"btn-icon danger\" type=\"submit\" title=\"حذف\">🗑</button>\n</form>\n</div>\n")
+        let rel: str = ar_relative_time(c.updated_at)
+        let del_confirm: str = "حذف محادثة «$title_esc» نهائياً؟"
+        s.push("<div data-conv=\"$title_esc ${esc(rel)}\" class=\"conv-item $is_active_str\" style=\"position:relative\">\n$active_bar<a class=\"conv-link\" href=\"/agent/${c.uuid}\" style=\"display:block;padding:10px 16px 10px 12px\">\n<div style=\"display:flex;justify-content:space-between;gap:8px\"><span class=\"ar conv-title\" style=\"font-size:.7rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis\">$title_esc</span><span class=\"mono\" style=\"font-size:.5rem;color:var(--t4)\">$rel</span></div>\n$last_msg$pending_badge</a>\n<form method=\"post\" action=\"/agent/${c.uuid}/delete\" style=\"position:absolute;top:8px;left:8px\" data-confirm=\"$del_confirm\" data-cmsg=\"$del_confirm\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<button class=\"btn-icon\" type=\"submit\" title=\"حذف\">$trash_ic</button>\n</form>\n</div>\n")
     }
     s.push("</div>\n</div>\n")
     s
 }
 
 fn build_empty_state(csrf: str) -> str {
+    let bot_ic: str = agent_icon("bot40")
+    let plus_ic: str = agent_icon("plus")
     let s: str = "<div style=\"margin:auto;display:flex;flex-direction:column;align-items:center;gap:16px;text-align:center;padding:40px 20px\">\n"
-    s.push("<div style=\"width:72px;height:72px;display:flex;align-items:center;justify-content:center;border:1px solid rgba(0,230,118,.35);background:rgba(0,230,118,.08);color:var(--green);box-shadow:0 0 36px rgba(0,230,118,.2);font-size:32px\">🤖</div>\n")
-    s.push("<div class=\"head-font\" style=\"font-size:1.3rem;font-weight:700;letter-spacing:2px\">مساعدك المالي <span style=\"color:var(--green)\">الذكي</span></div>\n")
+    s.push("<div style=\"position:relative;width:80px;height:80px\">\n<div style=\"width:80px;height:80px;display:flex;align-items:center;justify-content:center;border:1px solid rgba(0,230,118,.35);background:rgba(0,230,118,.08);color:var(--green);box-shadow:0 0 40px rgba(0,230,118,.2)\">$bot_ic</div>\n<span class=\"ping-dot\" style=\"position:absolute;top:-6px;right:-6px;width:12px;height:12px;border-radius:999px;background:var(--green)\"></span>\n</div>\n")
+    s.push("<div class=\"head-font\" style=\"font-size:1.3rem;font-weight:700;letter-spacing:2px\">مساعدك المالي <em style=\"font-style:normal;color:var(--green);text-shadow:0 0 20px rgba(0,230,118,.4)\">الذكي</em></div>\n")
     s.push("<p class=\"ar\" style=\"max-width:420px;font-size:.74rem;line-height:1.8;color:var(--t3)\">اسألني بأي لغة طبيعية عن أموالك، أو اطلب إضافة معاملة أو إنشاء ميزانية — سأعرض دائماً خطة عمل واضحة قبل أي تنفيذ.</p>\n")
-    s.push("<form method=\"post\" action=\"/agent\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<button class=\"btn btn-primary\" type=\"submit\">ابدأ محادثة جديدة</button>\n</form>\n</div>\n")
+    s.push("<form method=\"post\" action=\"/agent\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<button class=\"btn btn-primary\" type=\"submit\" style=\"display:flex;align-items:center;gap:8px;padding:10px 24px;box-shadow:0 0 24px rgba(0,230,118,.33)\">$plus_ic<span class=\"ar\" style=\"font-size:.75rem;font-weight:700\">ابدأ محادثتك الأولى</span></button>\n</form>\n</div>\n")
     s
 }
 
@@ -231,7 +316,10 @@ fn build_chat_area(user_id: i64, conv: ConvRow, csrf: str) -> str needs { sql.Db
             s.push("<button type=\"button\" class=\"qa-chip\" data-qa-text=\"$q_esc\">$q_esc</button>\n")
         }
         s.push("</div>\n")
-        s.push("<form method=\"post\" action=\"/agent/${conv.uuid}/chat\" id=\"agentForm\" style=\"border-top:1px solid var(--b);padding:12px\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<div style=\"display:flex;align-items:flex-end;gap:8px;border:1px solid var(--b);background:var(--card2);padding:8px\">\n<label title=\"رفع صورة فاتورة أو إيصال\" style=\"width:36px;height:36px;display:grid;place-items:center;border:1px solid var(--b);color:var(--t3);cursor:pointer;flex-shrink:0\">\n<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><rect x=\"2\" y=\"4\" width=\"16\" height=\"12\" rx=\"1.5\"/><path d=\"M2 13l4-4 4 4 3-3 5 5\" stroke-linejoin=\"round\"/><circle cx=\"7\" cy=\"7.5\" r=\"1.3\" fill=\"currentColor\" stroke=\"none\"/></svg>\n<input type=\"file\" accept=\"image/jpeg,image/jpg,image/png,image/webp\" style=\"display:none\" disabled>\n</label>\n<textarea id=\"agentInput\" name=\"message\" class=\"ar\" rows=\"1\" maxlength=\"2000\" placeholder=\"اكتب سؤالك المالي هنا...\" style=\"flex:1;background:transparent;border:none;color:var(--t1);padding:6px 4px;resize:none;outline:none;font-family:inherit;font-size:.76rem;line-height:1.7\" required></textarea>\n<button class=\"btn btn-primary btn-sm\" type=\"submit\" style=\"flex-shrink:0\">\n<svg width=\"13\" height=\"13\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><path d=\"M3 10l14-7-4 14-3.5-5.5L3 10z\" stroke-linejoin=\"round\"/></svg>\nإرسال\n</button>\n</div>\n<div class=\"mono\" style=\"display:flex;justify-content:space-between;margin-top:6px;font-size:.5rem;color:var(--t4)\">\n<span>ENTER = SEND // SHIFT+ENTER = NEW LINE // 📷 = RECEIPT SCAN</span>\n<span id=\"agentCount\">0/2000</span>\n</div>\n</form>\n")
+        let img_ic: str = agent_icon("image")
+        let x10_ic: str = agent_icon("x10")
+        let send_ic: str = agent_icon("send")
+        s.push("<form method=\"post\" action=\"/agent/${conv.uuid}/chat\" id=\"agentForm\" style=\"border-top:1px solid var(--b);padding:12px\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<input type=\"hidden\" name=\"image_b64\" id=\"agentImageB64\" value=\"\">\n<input type=\"hidden\" name=\"image_mime\" id=\"agentImageMime\" value=\"\">\n<div id=\"agentImgPreview\" style=\"display:none;margin-bottom:8px\">\n<div style=\"display:flex;align-items:center;gap:8px;border:1px solid var(--b);background:var(--card2);padding:8px\">\n<img id=\"agentImgThumb\" alt=\"معاينة\" style=\"width:56px;height:56px;border:1px solid var(--b);object-fit:cover\">\n<div style=\"flex:1\">\n<div class=\"ar\" style=\"font-size:.68rem;font-weight:600\">📷 صورة مرفقة</div>\n<div class=\"mono\" id=\"agentImgSize\" style=\"font-size:.55rem;color:var(--t4)\"></div>\n</div>\n<button type=\"button\" onclick=\"tfAgentClearImage()\" style=\"border:1px solid rgba(244,67,54,.3);color:var(--red);background:none;cursor:pointer;padding:4px\">$x10_ic</button>\n</div>\n</div>\n<div style=\"display:flex;align-items:flex-end;gap:8px;border:1px solid var(--b);background:var(--card2);padding:8px\">\n<label title=\"رفع صورة فاتورة أو إيصال\" style=\"width:36px;height:36px;display:grid;place-items:center;border:1px solid var(--b);color:var(--t3);cursor:pointer;flex-shrink:0\" onmouseover=\"this.style.background='rgba(255,255,255,.05)'\" onmouseout=\"this.style.background='none'\">\n$img_ic\n<input type=\"file\" accept=\"image/jpeg,image/jpg,image/png,image/webp\" style=\"display:none\" onchange=\"tfAgentImage(this)\">\n</label>\n<textarea id=\"agentInput\" name=\"message\" class=\"ar\" rows=\"1\" maxlength=\"2000\" placeholder=\"اكتب سؤالك المالي هنا...\" style=\"flex:1;background:transparent;border:none;color:var(--t1);padding:6px 4px;resize:none;outline:none;font-family:inherit;font-size:.76rem;line-height:1.7\"></textarea>\n<button class=\"btn btn-primary btn-sm\" id=\"agentSendBtn\" type=\"submit\" style=\"flex-shrink:0;display:inline-flex;align-items:center;gap:6px\">\n$send_ic\n<span class=\"ar\" style=\"font-size:.68rem;font-weight:700\">إرسال</span>\n</button>\n</div>\n<div class=\"mono\" style=\"display:flex;justify-content:space-between;margin-top:6px;font-size:.5rem;color:var(--t4)\">\n<span>ENTER = SEND // SHIFT+ENTER = NEW LINE // 📷 = RECEIPT SCAN</span>\n<span id=\"agentCount\">0/2000</span>\n</div>\n</form>\n")
     }
     s
 }
@@ -254,14 +342,21 @@ fn day_separator(day: str) -> str needs { std.sys.Clock } {
 
 fn message_row(m: MsgRow) -> str {
     let is_user: bool = m.role == "user"
+    let bot_ic: str = agent_icon("bot")
+    let user_ic: str = agent_icon("user")
+    let copy_ic: str = agent_icon("copy")
     let s: str = "<div class=\"msg-row\" style=\"display:flex;gap:12px;flex-shrink:0;flex-direction:row"
     if is_user {
         s.push("-reverse")
     }
     s.push("\">\n")
     let avatar_color: str = if is_user { "var(--cyan)" } else { "var(--green)" }
-    let emoji: str = if is_user { "👤" } else { "🤖" }
-    s.push("<div style=\"width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid ${avatar_color}55;background:${avatar_color}12;color:$avatar_color;box-shadow:0 0 10px ${avatar_color}22;flex-shrink:0\">$emoji</div>\n")
+    let avatar_ic: str = if is_user { user_ic } else { bot_ic }
+    s.push("<div style=\"position:relative;flex-shrink:0\">\n<div style=\"width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid ${avatar_color}55;background:${avatar_color}12;color:$avatar_color;box-shadow:0 0 10px ${avatar_color}22\">$avatar_ic</div>\n")
+    if !is_user {
+        s.push("<span style=\"position:absolute;bottom:-2px;left:-2px;width:8px;height:8px;border-radius:999px;background:var(--green);border:1px solid var(--card)\"></span>\n")
+    }
+    s.push("</div>\n")
     let time: str = m.created_at[11..16].clone()
     let who: str = if is_user { "أنت" } else { "TRACKFLOW AI" }
     let who_color: str = if is_user { "var(--cyan)" } else { "var(--green)" }
@@ -287,7 +382,7 @@ fn message_row(m: MsgRow) -> str {
     if !is_user {
         let trail: str = tool_trail(m.tool_calls)
         s.push(trail)
-        s.push("<button type=\"button\" class=\"copy-btn mono\" data-copy=\"$content_clone\" style=\"border:1px solid var(--b);background:var(--card);color:var(--t4);font-size:.52rem;padding:2px 6px\">نسخ</button>\n")
+        s.push("<button type=\"button\" class=\"copy-btn mono\" data-copy=\"$content_clone\" style=\"border:1px solid var(--b);background:var(--card);color:var(--t4);font-size:.52rem;padding:2px 6px;display:inline-flex;align-items:center;gap:4px;opacity:0;transition:opacity .15s\"><span class=\"copy-ic\">$copy_ic</span><span class=\"copy-tx\">نسخ</span></button>\n")
     }
     s.push("</div>\n</div>\n")
     s
@@ -457,6 +552,34 @@ fn jv_encode_repaired_into(v: view std.json.Value, depth: u64, mut out: str) {
     }
 }
 
+/// ترميز مسار الأدوات بصيغة الأصل: [{tool, args}] — JSON.stringify(…, null, 2).
+fn tool_trail_json(v: view std.json.Value) -> str {
+    let n: u64 = v.len()
+    let out: str = "["
+    for i in 0..n {
+        match v.at_view(i) {
+            .Some(call) => {
+                let raw_name: str = jv_get_str(call, "name")
+                let name: str = repair_tool_name(raw_name)
+                if i > 0 {
+                    out.push(",\n")
+                }
+                out.push("\n  {\n    \"tool\": ")
+                out.push(jstr(name))
+                out.push(",\n    \"args\": ")
+                match call.get_view("arguments") {
+                    .Some(args_v) => out.push(jv_encode_repaired(args_v, 2))
+                    .None => out.push("{}")
+                }
+                out.push("\n  }")
+            }
+            .None => ()
+        }
+    }
+    out.push("\n]")
+    out
+}
+
 /// مسار الأدوات: أسماء + JSON منسق مع إصلاح القيم التالفة.
 fn tool_trail(tool_calls_json: str) -> str {
     let v: std.json.Value = std.json.Value.parse(tool_calls_json) catch { std.json.Bad { .. } => std.json.Value.Null }
@@ -464,23 +587,26 @@ fn tool_trail(tool_calls_json: str) -> str {
     if n == 0 {
         return ""
     }
-    let s: str = "<details style=\"border:1px solid var(--b);background:var(--card);border-radius:0\">\n<summary class=\"mono\" style=\"padding:4px 10px;font-size:.55rem;letter-spacing:1px;color:var(--t4);cursor:pointer\">$n TOOL"
+    let bolt_ic: str = agent_icon("bolt")
+    let chev_ic: str = agent_icon("chevron")
+    let s: str = "<details class=\"tool-trail\" style=\"border:none;background:transparent\">\n<summary style=\"display:flex;align-items:center;gap:6px;cursor:pointer;list-style:none\">$chev_ic<span class=\"mono\" style=\"font-size:.55rem;letter-spacing:1px;color:var(--t4)\">"
+    s.push("$n TOOL")
     if n > 1 {
         s.push("S")
     }
-    s.push(" <span style=\"color:var(--cyan)\">⚡</span>")
+    s.push("</span>\n<span style=\"display:flex;flex-wrap:wrap;gap:4px\">")
     for i in 0..n {
         match v.at_view(i) {
             .Some(call) => {
                 let raw_name: str = jv_get_str(call, "name")
                 let name: str = repair_tool_name(raw_name)
-                s.push(" <span class=\"mono\" style=\"border:1px solid rgba(0,212,255,.25);color:var(--cyan);background:rgba(0,212,255,.05);padding:1px 6px;font-size:.55rem\">$name</span>")
+                s.push("<span class=\"mono\" style=\"display:inline-flex;align-items:center;gap:4px;border:1px solid rgba(0,212,255,.25);color:var(--cyan);background:rgba(0,212,255,.05);padding:1px 6px;font-size:.55rem\">$bolt_ic $name</span>")
             }
             .None => ()
         }
     }
-    s.push("</summary>\n<pre class=\"mono\" style=\"max-height:180px;overflow:auto;white-space:pre-wrap;border-top:1px solid var(--b);padding:8px 10px;font-size:.58rem;color:var(--t3)\">")
-    let details: str = jv_encode_repaired(v, 0)
+    s.push("</span>\n</summary>\n<pre class=\"mono\" style=\"max-height:160px;overflow:auto;white-space:pre-wrap;border:1px solid var(--b);background:var(--card);padding:8px 10px;margin-top:6px;font-size:.58rem;line-height:1.6;color:var(--t3)\">")
+    let details: str = tool_trail_json(v)
     s.push(esc(details))
     s.push("</pre>\n</details>\n")
     s
@@ -493,19 +619,22 @@ fn action_meta(action_type: str) -> (str, str) {
         "create_budget" => ("📊", "إنشاء ميزانية جديدة")
         "update_transaction" => ("✏️", "تعديل معاملة")
         "update_budget" => ("✏️", "تعديل ميزانية")
-        "create_recurring_rule" => ("🔁", "إنشاء التزام متكرر")
         _ => ("⚙️", action_type.clone())
     }
 }
 
 fn pending_action_card(a: PendingRow, csrf: str) -> str {
     let (meta_icon, meta_label): (str, str) = action_meta(a.action_type)
+    let shield_ic: str = agent_icon("shield")
+    let clock_ic: str = agent_icon("clock")
+    let check_ic: str = agent_icon("check")
+    let x_ic: str = agent_icon("x")
     let impact: std.json.Value = std.json.Value.parse(a.impact_json) catch { std.json.Bad { .. } => std.json.Value.Null }
     let s: str = "<div class=\"action-card\" style=\"flex-shrink:0;overflow:hidden;border:1px solid rgba(255,193,7,.4);background:linear-gradient(160deg, rgba(255,193,7,.06), var(--card2) 45%);border-radius:0\">\n<div style=\"height:2px;background:linear-gradient(to right, transparent, var(--amber), transparent)\"></div>\n<div style=\"padding:16px;display:flex;flex-direction:column;gap:12px\">\n"
-    s.push("<div style=\"display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px\">\n<div style=\"display:flex;align-items:center;gap:10px\"><span style=\"width:36px;height:36px;display:flex;align-items:center;justify-content:center;border:1px solid rgba(255,193,7,.4);background:rgba(255,193,7,.1)\">$meta_icon</span>\n<div>\n<div class=\"ar\" style=\"display:flex;align-items:center;gap:6px;font-size:.78rem;font-weight:700;color:var(--amber)\">🛡 خطة عمل بانتظار موافقتك</div>\n<div class=\"ar\" style=\"font-size:.62rem;color:var(--t3);margin-top:2px\">$meta_label</div>\n</div></div>\n<span class=\"mono pending-countdown\" data-expires=\"${a.expires_at.clone()}\">⏱ <span class=\"cd-val\">…</span></span>\n</div>\n")
+    s.push("<div style=\"display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px\">\n<div style=\"display:flex;align-items:center;gap:10px\"><span style=\"width:36px;height:36px;display:flex;align-items:center;justify-content:center;border:1px solid rgba(255,193,7,.4);background:rgba(255,193,7,.1)\">$meta_icon</span>\n<div>\n<div class=\"ar\" style=\"display:flex;align-items:center;gap:6px;font-size:.78rem;font-weight:700;color:var(--amber)\">$shield_ic خطة عمل بانتظار موافقتك</div>\n<div class=\"ar\" style=\"font-size:.62rem;color:var(--t3);margin-top:2px\">$meta_label</div>\n</div></div>\n<span class=\"mono pending-countdown\" data-expires=\"${a.expires_at.clone()}\" style=\"display:inline-flex;align-items:center;gap:4px\">$clock_ic <span class=\"cd-val\">…</span></span>\n</div>\n")
     // تفاصيل الأثر حسب النوع
     s.push(impact_details(a, impact))
-    s.push("<div style=\"display:flex;flex-wrap:wrap;gap:8px;padding-top:4px\">\n<form method=\"post\" action=\"/agent/actions/${a.token}/approve\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<button class=\"btn btn-primary btn-sm\" type=\"submit\" style=\"box-shadow:0 0 16px color-mix(in srgb,var(--green) 27%,transparent)\">✓ تأكيد التنفيذ</button>\n</form>\n<form method=\"post\" action=\"/agent/actions/${a.token}/reject\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<button class=\"btn btn-sm\" type=\"submit\" style=\"border-color:color-mix(in srgb,var(--red) 33%,transparent);color:var(--red)\">✕ إلغاء</button>\n</form>\n<span class=\"ar\" style=\"margin-inline-start:auto;font-size:.6rem;color:var(--t4)\">لن يُنفَّذ أي شيء بدون موافقتك الصريحة.</span>\n</div>\n</div>\n</div>\n")
+    s.push("<div style=\"display:flex;flex-wrap:wrap;gap:8px;padding-top:4px\">\n<form method=\"post\" action=\"/agent/actions/${a.token}/approve\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<button class=\"btn btn-primary btn-sm\" type=\"submit\" style=\"display:inline-flex;align-items:center;gap:6px;box-shadow:0 0 16px color-mix(in srgb,var(--green) 27%,transparent)\">$check_ic<span class=\"ar\">تأكيد التنفيذ</span></button>\n</form>\n<form method=\"post\" action=\"/agent/actions/${a.token}/reject\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<button class=\"btn btn-sm\" type=\"submit\" style=\"display:inline-flex;align-items:center;gap:6px;border-color:color-mix(in srgb,var(--red) 33%,transparent);color:var(--red)\">$x_ic<span class=\"ar\">إلغاء</span></button>\n</form>\n<span class=\"ar\" style=\"margin-inline-start:auto;font-size:.6rem;color:var(--t4)\">لن يُنفَّذ أي شيء بدون موافقتك الصريحة.</span>\n</div>\n</div>\n</div>\n")
     s
 }
 
@@ -609,7 +738,7 @@ pub fn handle_agent_create(req: http.Request, ctx: Ctx) -> http.Response needs {
     redirect("/agent/$uuid")
 }
 
-pub fn handle_agent_chat(req: http.Request, ctx: Ctx) -> http.Response needs { http.Client, sql.Db, AgentCfg, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+pub fn handle_agent_chat(req: http.Request, ctx: Ctx) -> http.Response needs { http.Client, sql.Db, AgentCfg, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno, std.json.Bad, http.ClientError, http.InvalidHeader } {
     let .Some(user) = ctx.user else {
         return redirect("/login")
     }
@@ -619,12 +748,21 @@ pub fn handle_agent_chat(req: http.Request, ctx: Ctx) -> http.Response needs { h
         return redirect("/agent")
     }
     let pairs: std.Vec<(str, str)> = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+    // صورة مرفقة (base64 بعد تصغير المتصفح) — مثل multipart image في الأصل
+    let img_b64: str = form_str(pairs, "image_b64")
+    let img_mime: str = form_str(pairs, "image_mime")
+    let has_image: bool = img_b64.len() > 0
     let message: str = form_str(pairs, "message").trim()
-    if message.len() == 0 {
+    if message.len() == 0 && !has_image {
         return back_with_err(ctx, "/agent/$uuid", "الرسالة فارغة")?
     }
     if message.len() > 2000 {
         return back_with_err(ctx, "/agent/$uuid", "الرسالة أطول من 2000 حرف")?
+    }
+    let full_message: str = if has_image {
+        if message.len() > 0 { "$message [📷 صورة مرفقة]" } else { "[صورة]".clone() }
+    } else {
+        message.clone()
     }
     // ★ حد يومي للرسائل لكل مستخدم (120)
     let today: str = today_iso()
@@ -633,18 +771,23 @@ pub fn handle_agent_chat(req: http.Request, ctx: Ctx) -> http.Response needs { h
         return back_with_err(ctx, "/agent/$uuid", "وصلت إلى الحد اليومي لرسائل المساعد. حاول غداً.")?
     }
     // حفظ رسالة المستخدم
-    let message_id: i64 = add_message(conversation.id, "user", message, "[]", 0)?
+    let message_id: i64 = add_message(conversation.id, "user", full_message, "[]", 0)?
     // عنوان المحادثة من أول رسالة
     let user_count: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM agent_messages WHERE conversation_id = ? AND role = 'user'", [sql.int(conversation.id)])?
     if user_count == 1 {
-        let base: str = safe_truncate(message, 50)
-        let suffix: str = if char_count(message) > 50 { "..." } else { "" }
+        let title_base: str = if full_message.len() > 0 { full_message.clone() } else { "تحليل صورة".clone() }
+        let base: str = safe_truncate(title_base, 50)
+        let suffix: str = if char_count(title_base) > 50 { "..." } else { "" }
         let title: str = "$base$suffix"
         let _ = sql.exec("UPDATE agent_conversations SET title = ?, updated_at = ? WHERE id = ?", [sql.text(title), sql.text(now_stamp()), sql.int(conversation.id)])?
     }
-    // دور الوكيل (جولات أدوات ثم رد)
+    // دور الوكيل: صورة فاتورة → مسار قراءة الفاتورة، وإلا جولات الأدوات
     let prev_interaction: str = conversation.interaction_id ?? ""
-    let outcome: AgentOutcome = agent_run(user, message_id, message, prev_interaction)?
+    let outcome: AgentOutcome = if has_image {
+        agent_handle_receipt(user, message_id, img_b64, img_mime)?
+    } else {
+        agent_run(user, message_id, full_message, prev_interaction)?
+    }
     // حفظ رد المساعد
     let _ = add_message(conversation.id, "assistant", outcome.text, outcome.tool_log_json, outcome.total_tokens)?
     // تحديث المحادثة

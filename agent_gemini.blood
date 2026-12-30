@@ -177,6 +177,24 @@ fn gemini_call(input_json: str, tools_json: str, prev_id: str) -> GeminiReply ne
     gemini_parse(body)?
 }
 
+/// محادثة نصية بسيطة بلا أدوات ولا حالة — مثل GeminiAgentService::chat.
+pub fn gemini_chat_text(message: str) -> GeminiReply needs { http.Client, AgentCfg } fails { http.ClientError, http.InvalidHeader, std.json.Bad } {
+    let input: str = jstr(message)
+    gemini_send_retry(input, "", "")?
+}
+
+/// محادثة مع صورة (multimodal) — مثل GeminiAgentService::chatWithImage.
+pub fn gemini_chat_image(message: str, image_b64: str, mime_type: str) -> GeminiReply needs { http.Client, AgentCfg } fails { http.ClientError, http.InvalidHeader, std.json.Bad } {
+    let input: str = "[{\"type\":\"text\",\"text\":"
+    input.push(jstr(message))
+    input.push("},{\"type\":\"image\",\"data\":")
+    input.push(jstr(image_b64))
+    input.push(",\"mime_type\":")
+    input.push(jstr(mime_type))
+    input.push("}]")
+    gemini_send_retry(input, "", "")?
+}
+
 /// إعادة المحاولة التلقائية عند فشل الاتصال — 3 محاولات (مثل الأصل عند 429/500).
 fn gemini_attempt(input_json: str, tools_json: str, prev_id: str, retries: i64) -> GeminiReply needs { http.Client, AgentCfg } fails { http.ClientError, http.InvalidHeader, std.json.Bad } {
     if retries <= 0 {

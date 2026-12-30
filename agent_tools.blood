@@ -644,6 +644,193 @@ struct MemoryRow {
     updated_at: str,
 }
 
+// ── قراءة الفواتير من الصور (multimodal) — مثل handleReceipt في AgentController ──
+
+/// بيانات فاتورة مستخرجة من صورة.
+pub struct ReceiptData {
+    pub amount: f64,
+    pub currency: str,
+    pub transaction_date: str,
+    pub description: str,
+    pub merchant: Option<str>,
+    pub rtype: str,
+}
+
+/// إزالة أسوار markdown من رد نموذجي.
+fn strip_json_fences(raw: str) -> str {
+    let t: str = raw.trim()
+    if t.starts_with("```") {
+        // ```json ... ``` — احذف السطر الأول والسور الأخير
+        let nl: u64 = t.find("\n") ?? t.len()
+        let body: str = if nl < t.len() { t[nl + 1..t.len()].clone() } else { "" }
+        let tb: str = body.trim()
+        if tb.ends_with("```") {
+            return tb[0..tb.len() - 3].clone().trim()
+        }
+        return tb
+    }
+    t
+}
+
+/// قراءة فاتورة من صورة — مثل GeminiAgentService::parseReceipt (OCR + AI).
+pub fn agent_parse_receipt(image_b64: str, mime_type: str) -> Option<ReceiptData> needs { http.Client, AgentCfg, std.sys.Clock } fails { http.ClientError, http.InvalidHeader, std.json.Bad } {
+    let prompt: str = "حلل هذه الصورة (فاتورة، إيصال، أو تذكرة) واستخرج البيانات التالية بدقة:\n\n1. amount: المبلغ الإجمالي المدفوع (رقم فقط بدون عملة)\n2. currency: العملة إن وُجدت (افتراضي MAD)\n3. date: التاريخ بصيغة Y-m-d (إن وُجد)\n4. description: وصف مختصر للمشتريات أو الخدمة\n5. merchant: اسم المتجر أو المكان\n6. type: \"expense\" دائماً للفواتير\n\nأرجع النتيجة كـ JSON صالح فقط، بدون أي نص إضافي أو markdown.\nإذا لم تكن الصورة فاتورة أو لم تستطع قراءتها، أرجع: {\"error\": \"غير قادر على قراءة الفاتورة\"}"
+    let reply: GeminiReply = gemini_chat_image(prompt, image_b64, mime_type) catch {
+        http.ClientError.Request { .. } | http.ClientError.Response { .. } => return .None
+        http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => return .None
+        std.json.Bad { .. } => return .None
+    }
+    let cleaned: str = strip_json_fences(reply.text)
+    let v: std.json.Value = std.json.Value.parse(cleaned) catch { std.json.Bad { .. } => return .None }
+    if jv_has(v, "error") || !jv_has(v, "amount") {
+        return .None
+    }
+    let amount: f64 = jv_get_f64(v, "amount")
+    if amount <= 0.0 {
+        return .None
+    }
+    let currency: str = jv_get_str(v, "currency")
+    let cur: str = if currency.len() == 0 { "MAD".clone() } else { currency }
+    let date_raw: str = jv_get_str(v, "date")
+    let date: str = if date_raw.len() >= 10 { date_raw[0..10].clone() } else { today_iso() }
+    let desc: str = jv_get_str(v, "description")
+    let description: str = if desc.len() == 0 { "فاتورة".clone() } else { desc }
+    let merchant_raw: str = jv_get_str(v, "merchant")
+    let merchant: Option<str> = if merchant_raw.len() > 0 { .Some(merchant_raw) } else { .None }
+    let type_raw: str = jv_get_str(v, "type")
+    let rtype: str = if type_raw == "income" { "income".clone() } else { "expense".clone() }
+    .Some(ReceiptData { amount: amount, currency: cur, transaction_date: date, description: description, merchant: merchant, rtype: rtype })
+}
+
+@derive(sql.Row)
+struct AccRef {
+    id: i64,
+    name: str,
+}
+
+/// اقتراح تصنيف من الوصف — مثل suggestCategoryForDescription.
+pub fn agent_suggest_category(user_id: i64, description: str) -> i64 needs { http.Client, sql.Db, AgentCfg } fails { sql.Error, http.ClientError, http.InvalidHeader, std.json.Bad } {
+    let rows: std.Vec<AccRef> = sql.query_as<AccRef>("SELECT id, name FROM categories WHERE (user_id = ? OR user_id IS NULL) AND deleted_at IS NULL ORDER BY id", [sql.int(user_id)])?
+    if rows.len() == 0 {
+        return 0
+    }
+    let first_row: AccRef = rows.get(0) ?? AccRef { id: 0, name: "" }
+    let first_id: i64 = first_row.id
+    let list: str = ""
+    for i in 0..rows.len() {
+        let row: AccRef = rows.get(i) ?? AccRef { id: 0, name: "" }
+        if i > 0 {
+            list.push("\n")
+        }
+        list.push("- ID ")
+        let id_txt: str = "${row.id}"
+        list.push(id_txt)
+        list.push(": ")
+        list.push(row.name)
+    }
+    let prompt: str = "بناءً على الوصف التالي، اختر أنسب تصنيف من القائمة.\nالوصف: \""
+    prompt.push(description)
+    prompt.push("\"\n\nالتصنيفات المتاحة:\n")
+    prompt.push(list)
+    prompt.push("\n\nأرجع فقط ID التصنيف كرقم بدون أي نص إضافي.")
+    let reply: GeminiReply = gemini_chat_text(prompt) catch {
+        http.ClientError.Request { .. } | http.ClientError.Response { .. } => return first_id
+        http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => return first_id
+        std.json.Bad { .. } => return first_id
+    }
+    let text: str = reply.text.trim()
+    // أول تسلسل أرقام في الرد
+    let digits: str = ""
+    for i in 0..text.len() {
+        let c: u8 = text.byte(i)
+        if c >= 48 && c <= 57 {
+            digits.push(text[i..i + 1].clone())
+        } else if digits.len() > 0 {
+            break
+        }
+    }
+    if digits.len() > 0 {
+        let picked: i64 = std.num.parse_i64(digits) ?? 0
+        for i in 0..rows.len() {
+            let row: AccRef = rows.get(i) ?? AccRef { id: 0, name: "" }
+            if row.id == picked {
+                return picked
+            }
+        }
+    }
+    first_id
+}
+
+/// معالجة صورة فاتورة مرفقة — مثل AgentController::handleReceipt.
+pub fn agent_handle_receipt(user: UserInfo, message_id: i64, image_b64: str, mime_type: str) -> AgentOutcome
+    needs { http.Client, sql.Db, AgentCfg, std.sys.Clock, std.sys.Random }
+    fails { sql.Error, std.os.Errno, http.ClientError, http.InvalidHeader, std.json.Bad }
+{
+    let receipt: Option<ReceiptData> = agent_parse_receipt(image_b64, mime_type)?
+    let .Some(r) = receipt else {
+        return AgentOutcome { text: "⚠️ لم أتمكن من قراءة بيانات واضحة من الصورة.\n\nتأكد أن الفاتورة ظاهرة بالكامل والإضاءة جيدة، أو أدخل البيانات يدوياً.", interaction_id: "", tool_log_json: "[]", total_tokens: 0 }
+    }
+    // الحساب الافتراضي: نقدي أولاً، وإلا الحساب الأول
+    let acc: Option<AccRef> = sql.query_opt<AccRef>("SELECT id, name FROM accounts WHERE user_id = ? AND type = 'cash' AND deleted_at IS NULL AND is_active = 1 ORDER BY id LIMIT 1", [sql.int(user.id)])?
+    let account: AccRef = match acc {
+        .Some(a) => a
+        .None => match sql.query_opt<AccRef>("SELECT id, name FROM accounts WHERE user_id = ? AND deleted_at IS NULL AND is_active = 1 ORDER BY id LIMIT 1", [sql.int(user.id)])? {
+            .Some(a2) => a2
+            .None => return AgentOutcome { text: "قرأت الفاتورة، لكن لا يوجد حساب مسجل لأربطها به. أنشئ حساباً أولاً ثم أعد الإرسال.", interaction_id: "", tool_log_json: "[]", total_tokens: 0 }
+        }
+    }
+    let category_id: i64 = agent_suggest_category(user.id, r.description)?
+    let notes: str = match r.merchant {
+        .Some(m) => "مستخرج تلقائياً من صورة — $m"
+        .None => "مستخرج تلقائياً من صورة".clone()
+    }
+    // بناء payload خطة العمل
+    let payload_str: str = "{\"account_id\":${account.id},\"category_id\":$category_id,\"type\":"
+    payload_str.push(jstr(r.rtype))
+    payload_str.push(",\"amount\":${r.amount},\"description\":")
+    payload_str.push(jstr(r.description))
+    payload_str.push(",\"transaction_date\":")
+    payload_str.push(jstr(r.transaction_date))
+    payload_str.push(",\"payment_method\":\"cash\",\"notes\":")
+    payload_str.push(jstr(notes))
+    payload_str.push("}")
+    let payload: std.json.Value = std.json.Value.parse(payload_str) catch { std.json.Bad { .. } => std.json.Value.Null }
+    let propose_res: str = agent_propose(user, message_id, "create_transaction", payload)?
+    let propose_v: std.json.Value = std.json.Value.parse(propose_res) catch { std.json.Bad { .. } => std.json.Value.Null }
+    let propose_err: str = jv_get_str(propose_v, "error")
+    if propose_err.len() > 0 {
+        return AgentOutcome { text: "قرأت الفاتورة (X MAD) لكن تعذّر إعداد خطة العمل: $propose_err", interaction_id: "", tool_log_json: "[]", total_tokens: 0 }
+    }
+    // نص الإظهار
+    let amt_i: i64 = r.amount.to_i64()
+    let amt_txt: str = if r.amount == amt_i.to_f64() { "$amt_i" } else { "${r.amount}" }
+    let merchant_line: str = match r.merchant {
+        .Some(m) => "- **المتجر:** $m\n"
+        .None => ""
+    }
+    let text: str = "📸 **تم تحليل الصورة بنجاح!**\n\n- **المبلغ:** $amt_txt ${r.currency}\n- **التاريخ:** ${r.transaction_date}\n- **الوصف:** ${r.description}\n$merchant_line\n💡 أعدت خطة عمل لإضافتها كمعاملة — راجع بطاقة التأكيد أدناه."
+    // سجل الأدوات: parse_receipt
+    let log: str = "[{\"name\":\"parse_receipt\",\"arguments\":{\"mime_type\":"
+    log.push(jstr(mime_type))
+    log.push("},\"result\":{\"amount\":${r.amount},\"currency\":")
+    log.push(jstr(r.currency))
+    log.push(",\"date\":")
+    log.push(jstr(r.transaction_date))
+    log.push(",\"description\":")
+    log.push(jstr(r.description))
+    match r.merchant {
+        .Some(m2) => {
+            log.push(",\"merchant\":")
+            log.push(jstr(m2))
+        }
+        .None => ()
+    }
+    log.push(",\"type\":")
+    log.push(jstr(r.rtype))
+    log.push("}}]")
+    AgentOutcome { text: text, interaction_id: "", tool_log_json: log, total_tokens: 0 }
+}
+
 // ── الحاجز: propose_action ──
 
 /// اقتراح إجراء — لا ينفّذ شيئاً، ينشئ بطاقة تأكيد بتحليل الأثر (مثل الأصل).
