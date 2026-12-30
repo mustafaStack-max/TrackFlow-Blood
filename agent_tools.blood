@@ -376,7 +376,7 @@ fn tool_get_budget_status(user_id: i64, month: str) -> str needs { sql.Db, std.s
     let total_amount: i64 = 0
     let total_spent: i64 = 0
     for i in 0..rows.len() {
-        let b: BudgetRow = rows.get(i) ?? BudgetRow { id: 0, uuid: "", category_id: .None, category_name: "", amount_cents: 0, period: "monthly", rollover_enabled: 0, warn_pct: 80, critical_pct: 100, is_active: 1 }
+        let b: BudgetRow = rows.get(i) ?? BudgetRow { id: 0, uuid: "", category_id: .None, category_name: "", amount_cents: 0, period: "monthly", rollover_enabled: 0, warn_pct: 80, critical_pct: 100, is_active: 1, category_color: "#00d4ff" }
         let spent: i64 = budget_spent(user_id, b.category_id, start, end)?
         let remaining: i64 = b.amount_cents - spent
         let pct: i64 = if b.amount_cents > 0 { spent * 100 / b.amount_cents } else { 0 }

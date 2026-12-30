@@ -182,6 +182,11 @@ pub fn handle_category_destroy(req: http.Request, ctx: Ctx) -> http.Response nee
     if in_rules > 0 {
         return back_with_err(ctx, "/categories", "لا يمكن حذف تصنيف مرتبط بالتزام متكرر")?
     }
+    // منع حذف التصنيفات المرتبطة بعمليات — تُحفظ البيانات التاريخية
+    let in_txs: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM transactions WHERE category_id = ? AND deleted_at IS NULL", [sql.int(id)])?
+    if in_txs > 0 {
+        return back_with_err(ctx, "/categories", "لا يمكن حذف تصنيف مرتبط بعمليات")?
+    }
     let stamp: str = now_stamp()
     let _ = sql.exec("UPDATE categories SET deleted_at = ?, updated_at = ? WHERE id = ?", [sql.text(stamp), sql.text(stamp), sql.int(id)])?
     // معاملات هذا التصنيف تصبح غير مصنفة

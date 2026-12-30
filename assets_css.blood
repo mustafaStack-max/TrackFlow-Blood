@@ -476,8 +476,25 @@ svg.chart text { font-family: "Share Tech Mono", monospace; }
 /* ── شريط التقدم ── */
 .pbar { height: 8px; background: var(--card2); border-radius: 6px; overflow: hidden; border: 1px solid var(--b); }
 .pbar > i { display: block; height: 100%; border-radius: 6px; background: var(--green); transition: width .4s; }
-.pbar.warn > i { background: var(--gold); }
+.pbar.warn > i { background: var(--amber); }
 .pbar.crit > i { background: var(--red); }
+
+/* ── الميزانيات: متنقل شهري + بطاقات ── */
+.month-pager {
+  display: flex; align-items: center; overflow: hidden; border: 1px solid var(--b);
+}
+.month-pager a { padding: 9px 14px; color: var(--t3); font-size: .85rem; transition: background .13s; }
+.month-pager a:hover { background: color-mix(in srgb, var(--t1) 5%, transparent); color: var(--t1); }
+.month-pager span { padding: 9px 16px; font-size: .82rem; font-weight: 600; background: var(--card2); }
+.bud-card { position: relative; background: var(--card); border: 1px solid var(--b); padding: 16px; overflow: hidden; transition: transform .2s, border-color .15s; }
+.bud-card:hover { transform: translateY(-1px); border-color: var(--bHot); }
+.bud-card .strip { position: absolute; top: 0; left: 0; right: 0; height: 2px; display: block; }
+.bud-card .bh { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin: 4px 0 12px; }
+.bud-card .bl { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.bud-card .bl strong { font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bud-card .bud-bar { height: 8px; border: 0; margin-bottom: 8px; }
+.bud-card .bv { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.bud-card .bv small { color: var(--t4); font-weight: 400; }
 
 /* ── حالات فارغة ── */
 .empty { text-align: center; padding: 52px 20px; color: var(--t4); }

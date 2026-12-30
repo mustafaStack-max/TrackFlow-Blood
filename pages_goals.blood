@@ -81,7 +81,7 @@ pub fn page_goals(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.Db, 
 
 fn build_goals_page(rows: std.Vec<GoalRow>, csrf: str) -> str needs { std.sys.Clock } {
     let plus_ic: str = icon("plus")
-    let s: str = page_head("الأهداف المالية", "ما تدّخره اليوم يبني غدك", "<button class=\"btn btn-primary\" data-open=\"goalModal\">$plus_ic هدف جديد</button>")
+    let s: str = "<div class=\"page-head\"><div><div class=\"page-title\">الأهداف المالية</div><div class=\"page-sub\">حدّد هدفك، وادّخر بإيقاع، وتابِع تقدمك حتى الوصول</div></div><button class=\"btn btn-primary\" data-open=\"goalModal\">$plus_ic هدف جديد</button></div>"
     let count: i64 = 0
     let active: i64 = 0
     let done: i64 = 0
@@ -103,10 +103,10 @@ fn build_goals_page(rows: std.Vec<GoalRow>, csrf: str) -> str needs { std.sys.Cl
     let overall_pct: i64 = if total_target > 0 { total_saved * 100 / total_target } else { 0 }
     let target_txt: str = fmt_mad(total_target)
     let saved_txt: str = fmt_mad(total_saved)
-    s.push("<div class=\"grid g4\" style=\"margin-bottom:20px\">\n<div class=\"card\"><div class=\"kpi-lbl\">أهداف نشطة</div><div class=\"kpi-val\">$active</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">مكتملة</div><div class=\"kpi-val up\">$done</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">إجمالي الهدف</div><div class=\"kpi-val amount priv\">$target_txt</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">مُدخر (${fmt_pct(overall_pct.to_f64())})</div><div class=\"kpi-val amount pos priv\">$saved_txt</div></div>\n</div>\n")
+    let pct_txt0: str = fmt_pct(overall_pct.to_f64())
+    s.push("<div class=\"statsbar\" style=\"grid-template-columns:repeat(5,1fr)\">\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--cyan)\"></i>أهداف نشطة</div><div class=\"cv mono\">$active</div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--green)\"></i>مكتملة</div><div class=\"cv mono\" style=\"color:var(--green)\">$done</div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--gold)\"></i>إجمالي المستهدف</div><div class=\"cv mono priv\">$target_txt <small>MAD</small></div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--cyan)\"></i>إجمالي المدخر</div><div class=\"cv mono priv\">$saved_txt <small>MAD</small></div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--amber)\"></i>التقدم الكلي</div><div class=\"cv mono\" style=\"color:var(--amber)\">$pct_txt0</div></div>\n</div>\n")
     if rows.len() == 0 {
-        let emp: str = empty_state("🎯", "لا أهداف — حدد هدفاً مالياً وابدأ الادخار")
-        s.push("<div class=\"card\">$emp</div>")
+        s.push("<div style=\"border:2px dashed color-mix(in srgb,var(--b) 50%,transparent);padding:56px 20px;text-align:center\"><div class=\"mono\" style=\"color:var(--t4);font-size:.75rem;letter-spacing:2px\">// لا توجد أهداف بعد — حدد هدفك الأول //</div><button class=\"btn btn-primary\" data-open=\"goalModal\" style=\"margin-top:16px\">$plus_ic أنشئ أول هدف</button></div>\n")
     } else {
         let gear_ic: str = icon("gear")
         s.push("<div class=\"grid g3\">\n")
@@ -122,54 +122,59 @@ fn build_goals_page(rows: std.Vec<GoalRow>, csrf: str) -> str needs { std.sys.Cl
                 100
             }
             let pct_txt: str = fmt_pct(pct.to_f64())
-            let bar_cls: str = if status == "completed" { "pbar" } else if status == "behind" { "pbar warn" } else if status == "overdue" { "pbar crit" } else { "pbar" }
-            let (pill, pill_cls): (str, str) = if status == "completed" {
-                ("مكتمل", "pill green")
+            let (status_lbl, status_color): (str, str) = if status == "completed" {
+                ("مكتمل", "var(--green)")
             } else if status == "overdue" {
-                ("فات الموعد", "pill red")
+                ("تجاوز الموعد", "var(--red)")
             } else if status == "behind" {
-                ("خلف الإيقاع", "pill gold")
+                ("متأخر عن الإيقاع", "var(--amber)")
             } else {
-                ("على المسار", "pill cyan")
+                ("في الموعد", "var(--cyan)")
             }
             let saved_txt: str = fmt_mad(r.saved_amount_cents)
             let target_txt: str = fmt_mad(r.target_amount_cents)
+            let remaining: i64 = r.target_amount_cents - r.saved_amount_cents
+            let remaining_txt: str = fmt_mad(if remaining > 0 { remaining } else { 0 })
             let color: str = match r.color_hex {
                 .Some(c) => c
                 .None => "#00e676"
             }
-            let deadline_html: str = match r.deadline {
-                .Some(dl) => "<div class=\"kpi-lbl\">الموعد: <span class=\"mono\">$dl</span></div>"
-                .None => ""
+            let days_left: i64 = match r.deadline {
+                .Some(dl) => days_until(dl)
+                .None => -1
             }
-            let pace_html: str = match r.deadline {
-                .Some(dl) => {
-                    if status != "completed" {
+            let days_html: str = if days_left >= 0 { "$days_left يوم" } else { "بلا موعد" }
+            // بانرات الإيقاع/التجاوز/الإكمال
+            let pace_html: str = ""
+            if status == "behind" {
+                match r.deadline {
+                    .Some(dl) => {
                         let ml: i64 = months_until(dl)
                         if ml > 0 {
-                            let remaining: i64 = r.target_amount_cents - r.saved_amount_cents
                             let req: i64 = remaining / ml
                             let req_txt: str = fmt_mad(req)
-                            "<div class=\"kpi-lbl\">الإيقاع المطلوب: <span class=\"amount priv\">$req_txt</span> شهرياً</div>"
-                        } else {
-                            ""
+                            pace_html = "<div style=\"border:1px solid color-mix(in srgb,var(--amber) 27%,transparent);color:var(--amber);background:color-mix(in srgb,var(--amber) 5%,transparent);font-size:.65rem;padding:6px 8px;margin-top:8px\">⏳ الإيقاع المطلوب: ~$req_txt MAD/شهر للوصول في الموعد</div>"
                         }
-                    } else {
-                        ""
                     }
+                    .None => ()
                 }
-                .None => ""
+            } else if status == "overdue" {
+                pace_html = "<div style=\"border:1px solid color-mix(in srgb,var(--red) 27%,transparent);color:var(--red);background:color-mix(in srgb,var(--red) 5%,transparent);font-size:.65rem;padding:6px 8px;margin-top:8px\">⚠ تجاوز الموعد النهائي — راجع الهدف أو مدّده</div>"
+            } else if status == "completed" {
+                let comp_date: str = fmt_dmy(r.completed_at ?? "")
+                pace_html = "<div style=\"border:1px solid color-mix(in srgb,var(--green) 27%,transparent);color:var(--green);background:color-mix(in srgb,var(--green) 5%,transparent);font-size:.65rem;padding:6px 8px;margin-top:8px\">✓ اكتمل في $comp_date</div>"
             }
+            let edit_btn: str = "<button class=\"icon-btn\" data-open=\"goalEdit${r.id}\" title=\"تعديل\">$gear_ic</button>"
+            let modal: str = goal_edit_modal(r.clone(), csrf)
+            let c_modal: str = contribute_modal(r, csrf)
+            let drop_ic: str = "<svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M10 3a4.5 4.5 0 0 1 4.5 4.5c0 3.2-4.5 9-4.5 9s-4.5-5.8-4.5-9A4.5 4.5 0 0 1 10 3z\" stroke-linejoin=\"round\"/><circle cx=\"10\" cy=\"7.5\" r=\"1.6\"/></svg>"
+            let del_ic: str = "<svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M4 5h12M8 5V3.5h4V5M6 5l.7 11h6.6L14 5M8.5 8v5M11.5 8v5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
             let contribute_btn: str = if status != "completed" {
-                "<button class=\"btn btn-primary btn-sm\" data-open=\"contribute${r.id}\">إضافة مُدخر</button>"
+                "<button class=\"icon-btn\" data-open=\"contribute${r.id}\" title=\"إيداع\" style=\"color:var(--cyan)\">$drop_ic</button>"
             } else {
                 ""
             }
-            let edit_btn: str = "<button class=\"icon-btn\" data-open=\"goalEdit${r.id}\" title=\"تعديل\">$gear_ic</button>"
-            let rid: str = "${r.id}"
-            let modal: str = goal_edit_modal(r.clone(), csrf)
-            let c_modal: str = contribute_modal(r, csrf)
-            s.push("<div class=\"card\">\n<div class=\"card-h\"><div class=\"card-t\"><span class=\"cat-dot\" style=\"background:$color;width:14px;height:14px\"></span> ${esc(r.name)}</div>$edit_btn</div>\n<div style=\"display:flex;gap:10px;align-items:baseline\"><span class=\"kpi-val amount priv\">$saved_txt</span><span class=\"kpi-lbl\">من <span class=\"priv\">$target_txt</span></span><span class=\"$pill_cls\">$pill</span></div>\n<div class=\"$bar_cls\" style=\"margin:12px 0\"><i style=\"width:$pct_txt\"></i></div>\n<div class=\"kpi-lbl\">$pct_txt من الهدف</div>\n$deadline_html\n$pace_html\n<div style=\"display:flex;gap:8px;margin-top:12px\">$contribute_btn<form method=\"POST\" action=\"/goals/${r.uuid}/delete\" data-confirm=\"حذف الهدف؟\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-danger btn-sm\" type=\"submit\">حذف</button></form></div>\n</div>\n$modal\n$c_modal\n")
+            s.push("<div class=\"bud-card\">\n<i class=\"strip\" style=\"background:$color\"></i>\n<div class=\"bh\">\n<div class=\"bl\"><span class=\"cat-dot\" style=\"background:$color\"></span><strong>${esc(r.name)}</strong></div>\n<div style=\"display:flex;gap:6px;flex-shrink:0\">$contribute_btn$edit_btn<form method=\"POST\" action=\"/goals/${r.uuid}/delete\" data-confirm=\"حذف الهدف؟\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"icon-btn del\" type=\"submit\" title=\"حذف\">$del_ic</button></form></div>\n</div>\n<div class=\"pbar bud-bar\" style=\"background:color-mix(in srgb,$status_color 8%,transparent)\"><i style=\"width:$pct_txt;background:linear-gradient(90deg,$color,$status_color)\"></i></div>\n<div class=\"bv\">\n<span class=\"mono\" style=\"font-weight:700\">$saved_txt <small style=\"color:var(--t4)\">/ $target_txt</small></span>\n<span class=\"mono\" style=\"font-weight:700;border:1px solid color-mix(in srgb,$status_color 33%,transparent);color:$status_color;background:color-mix(in srgb,$status_color 5%,transparent);padding:1px 8px\">$pct_txt — $status_lbl</span>\n</div>\n<div class=\"mono\" style=\"display:flex;justify-content:space-between;font-size:.6rem;color:var(--t3)\">\n<span>متبقي: <span class=\"priv\">$remaining_txt</span></span>\n<span>$days_html</span>\n</div>\n$pace_html\n</div>\n$modal\n$c_modal\n")
         }
         s.push("</div>")
     }
@@ -201,7 +206,27 @@ fn goal_edit_modal(move r: GoalRow, csrf: str) -> str {
 fn contribute_modal(r: GoalRow, csrf: str) -> str {
     let mid: str = "contribute${r.id}"
     let action: str = "/goals/${r.uuid}/contribute"
-    "<div class=\"overlay\" id=\"$mid\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>إضافة مُدخر — ${esc(r.name)}</h3><button class=\"x-btn\" onclick=\"tfClose('$mid')\">✕</button></div>\n<form method=\"POST\" action=\"$action\">\n<div class=\"field\"><label>// المبلغ</label><input name=\"amount\" placeholder=\"0.00\" inputmode=\"decimal\" required></div>\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">إضافة</button>\n</form></div></div>"
+    let remaining: i64 = r.target_amount_cents - r.saved_amount_cents
+    let remaining_txt: str = fmt_mad(if remaining > 0 { remaining } else { 0 })
+    let saved_txt: str = fmt_mad(r.saved_amount_cents)
+    let target_txt: str = fmt_mad(r.target_amount_cents)
+    let color: str = match r.color_hex {
+        .Some(c) => c
+        .None => "#00e676"
+    }
+    let rem_mad: str = fmt_mad(remaining)
+    let saved_mad: f64 = r.saved_amount_cents.to_f64() / 100.0
+    let target_mad: f64 = r.target_amount_cents.to_f64() / 100.0
+    let fmt_saved_raw: str = "${saved_mad}"
+    let fmt_target_raw: str = "${target_mad}"
+    "<div class=\"overlay\" id=\"$mid\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\" style=\"background:var(--card2)\"><h3 style=\"color:var(--cyan);letter-spacing:3px\">إيداع في الهدف</h3><button class=\"x-btn\" onclick=\"tfClose('$mid')\">✕</button></div>\n<form method=\"POST\" action=\"$action\">\n<div style=\"border:1px solid var(--b);background:var(--card2);padding:12px;margin-bottom:14px\">\n<div style=\"display:flex;align-items:center;gap:8px\"><span class=\"cat-dot\" style=\"background:$color\"></span><strong>${esc(r.name)}</strong></div>\n<div class=\"mono\" style=\"font-size:.62rem;color:var(--t3);margin-top:6px\">المدخر: $saved_txt / $target_txt MAD · متبقٍ $remaining_txt</div>\n</div>\n<div class=\"field\"><label>// مبلغ الإيداع (MAD)</label><input name=\"amount\" id=\"depAmount$mid\" placeholder=\"0.00\" inputmode=\"decimal\" required style=\"font-family:'Share Tech Mono',monospace;color:var(--cyan);font-size:1.05rem\" oninput=\"tfGoalPreview('$mid')\"></div>\n<button type=\"button\" class=\"mono\" style=\"border:1px solid color-mix(in srgb,var(--gold) 40%,transparent);color:var(--gold);background:color-mix(in srgb,var(--gold) 5%,transparent);padding:4px 10px;font-size:.62rem;letter-spacing:1px;align-self:flex-start;margin-bottom:14px\" onclick=\"tfGoalFill('$mid')\">إكمال المتبقي: $rem_mad MAD</button>\n<div id=\"depPreview$mid\" data-goal=\"${fmt_saved_raw},${fmt_target_raw}\" style=\"display:none;border:1px solid var(--b);background:var(--card2);padding:12px\">\n<div style=\"display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px\"><span style=\"color:var(--t3);font-size:.7rem\">بعد هذا الإيداع</span><b class=\"mono\" id=\"depPct$mid\" style=\"font-size:.7rem\"></b></div>\n<div class=\"pbar\" style=\"border:0;background:color-mix(in srgb,var(--cyan) 8%,transparent)\"><i id=\"depBar$mid\" style=\"background:linear-gradient(90deg,var(--cyan),var(--green))\"></i></div>\n<div id=\"depDone$mid\" style=\"display:none;color:var(--green);font-size:.65rem;margin-top:8px\">✓ سيكتمل الهدف بهذا الإيداع!</div>\n</div>\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<div style=\"display:flex;gap:8px;margin-top:16px\">\n<button class=\"btn\" type=\"button\" onclick=\"tfClose('$mid')\" style=\"flex:1\">إلغاء</button>\n<button class=\"btn-term\" type=\"submit\" style=\"flex:1;border-color:color-mix(in srgb,var(--cyan) 53%,transparent);color:var(--cyan);background:color-mix(in srgb,var(--cyan) 5%,transparent)\">إيداع</button>\n</div>\n</form></div></div>"
+}
+
+/// أيام حتى تاريخ (سالب إذا مضى).
+fn days_until(deadline: str) -> i64 needs { std.sys.Clock } {
+    let today: std.time.Date = now_local().date
+    let dl: std.time.Date = std.time.parse_date(deadline) ?? today
+    std.time.days_from_civil(dl) - std.time.days_from_civil(today)
 }
 
 pub fn handle_goal_store(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {

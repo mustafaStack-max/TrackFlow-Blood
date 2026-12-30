@@ -263,6 +263,18 @@ fn dispatch(req: http.Request, ctx: Ctx) -> http.Response
             }
             handle_rule_toggle(req, ctx)?
         }
+        67u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_rule_update(req, ctx)?
+        }
+        68u32 => {
+            if require_login(ctx) is .Some(r) {
+                return r
+            }
+            handle_rule_destroy(req, ctx)?
+        }
         41u32 => {
             if require_login(ctx) is .Some(r) {
                 return r
@@ -480,6 +492,8 @@ pub layer TrackApp: http.App
         b.add_endpoint(http.get_route("/recurring"), 34u32)?
         b.add_endpoint(http.post_route("/recurring"), 35u32)?
         b.add_endpoint(http.post_route("/recurring/{uuid}/toggle"), 38u32)?
+        b.add_endpoint(http.post_route("/recurring/{uuid}/update"), 67u32)?
+        b.add_endpoint(http.post_route("/recurring/{uuid}/delete"), 68u32)?
         b.add_endpoint(http.post_route("/recurring-occurrences/{id}/approve"), 41u32)?
         b.add_endpoint(http.post_route("/recurring-occurrences/{id}/skip"), 42u32)?
         b.add_endpoint(http.post_route("/recurring/generate"), 64u32)?

@@ -18,14 +18,46 @@ pub struct BudgetRow {
     pub warn_pct: i64,
     pub critical_pct: i64,
     pub is_active: i64,
+    pub category_color: str,
 }
 
 pub fn budgets_of(user_id: i64, month_anchor: str) -> std.Vec<BudgetRow> needs { sql.Db } fails { sql.Error } {
     let _ = month_anchor
     sql.query_as<BudgetRow>(
-        "SELECT b.id, b.uuid, b.category_id, COALESCE(c.name, 'ميزانية شاملة') AS category_name, b.amount_cents, b.period, b.rollover_enabled, CAST(b.warn_pct AS INTEGER) AS warn_pct, CAST(b.critical_pct AS INTEGER) AS critical_pct, b.is_active FROM budgets b LEFT JOIN categories c ON b.category_id = c.id WHERE b.user_id = ? AND b.deleted_at IS NULL ORDER BY c.name IS NULL DESC, c.name",
+        "SELECT b.id, b.uuid, b.category_id, COALESCE(c.name, 'ميزانية شاملة') AS category_name, b.amount_cents, b.period, b.rollover_enabled, CAST(b.warn_pct AS INTEGER) AS warn_pct, CAST(b.critical_pct AS INTEGER) AS critical_pct, b.is_active, COALESCE(c.color_hex, '#00d4ff') AS category_color FROM budgets b LEFT JOIN categories c ON b.category_id = c.id WHERE b.user_id = ? AND b.deleted_at IS NULL ORDER BY c.name IS NULL DESC, c.name",
         [sql.int(user_id)],
     )?
+}
+
+/// نافذة الميزانية بالنسبة لشهر المرساة: الميزانيات الشهرية تتبع الشهر المعروض.
+pub fn anchor_window(anchor: str, period: str) -> PeriodWindow needs { std.sys.Clock } {
+    if period != "monthly" {
+        return period_window(period)
+    }
+    let (y, m): (i32, u32) = anchor_ym(anchor)
+    let dim: u32 = std.time.days_in_month(y, std.time.Month.check(m.to_u8()) ?? std.time.Month(1)).to_u32()
+    let m2: str = p2(m)
+    let dim2: str = p2(dim)
+    let start: str = "$y-$m2-01"
+    let end: str = "$y-$m2-$dim2"
+    let today: str = today_iso()
+    let cur_ym: str = today[0..7].clone()
+    let days_left: i64 = if anchor == cur_ym {
+        dim.to_i64() - (std.num.parse_i64(today[8..10].clone()) ?? 1) + 1
+    } else if anchor < cur_ym {
+        0
+    } else {
+        dim.to_i64()
+    }
+    PeriodWindow { start, end, days_left, length_days: dim.to_i64() }
+}
+
+/// سنة/شهر من مفتاح YYYY-MM.
+pub fn anchor_ym(anchor: str) -> (i32, u32) {
+    let parts: std.Vec<str> = anchor.split("-")
+    let y: i32 = (std.num.parse_i64(parts.get(0) ?? "2026") ?? 2026).to_i32()
+    let m: u32 = (std.num.parse_u64(parts.get(1) ?? "1") ?? 1).to_u32()
+    (y, m)
 }
 
 pub fn page_budgets(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
@@ -163,70 +195,237 @@ fn build_budgets_page(rows: std.Vec<BudgetRow>, cats: std.Vec<CategoryRow>, user
     let anchor_lbl: str = month_label(anchor.clone())
     let prev_m: str = prev_month(anchor)
     let next_m: str = next_month(anchor)
-    let s: str = page_head("الميزانيات", "سقوف إنفاقك لفترة $anchor_lbl", "<button class=\"btn btn-primary\" data-open=\"budModal\">$plus_ic ميزانية جديدة</button><a class=\"btn\" href=\"/budgets?month=$prev_m\">الشهر السابق</a><a class=\"btn\" href=\"/budgets?month=$next_m\">الشهر التالي</a>")
+    // رأس هادئ + متنقل شهري ‹ دجن 2026 › (Budgets.jsx)
+    let s: str = "<div class=\"page-head\"><div><div class=\"page-title\">الميزانيات</div><div class=\"page-sub\">خطّط إنفاقك وراقب التزامك شهرًا بشهر</div></div><div style=\"display:flex;align-items:center;gap:12px;flex-wrap:wrap\">\n<div class=\"month-pager\">\n<a href=\"/budgets?month=$next_m\" title=\"الشهر التالي\">‹</a>\n<span>$anchor_lbl</span>\n<a href=\"/budgets?month=$prev_m\" title=\"الشهر السابق\">›</a>\n</div>\n<button class=\"btn btn-primary\" data-open=\"budModal\">$plus_ic ميزانية جديدة</button>\n</div></div>\n"
+    // نافذة الشهر المعروض
+    let (y, m): (i32, u32) = anchor_ym(anchor)
+    let dim: u32 = std.time.days_in_month(y, std.time.Month.check(m.to_u8()) ?? std.time.Month(1)).to_u32()
+    let m2: str = p2(m)
+    let dim2: str = p2(dim)
+    let month_start: str = "$y-$m2-01"
+    let month_end: str = "$y-$m2-$dim2"
+    let month_exp: i64 = budget_spent(user_id, .None, month_start, month_end)?
+    // المجاميع: إجمالي الحدود / إنفاق الفترة / المتبقي / خارج الميزانيات
     let total_amount: i64 = 0
     let total_spent: i64 = 0
+    let covered_exp: i64 = 0
+    let has_overall: bool = false
     for i in 0..rows.len() {
         let r: BudgetRow = rows.get(i) ?? BudgetRow {
-            id: 0, uuid: "", category_id: .None, category_name: "", amount_cents: 0, period: "monthly", rollover_enabled: 0, warn_pct: 80, critical_pct: 100, is_active: 1,
+            id: 0, uuid: "", category_id: .None, category_name: "", amount_cents: 0, period: "monthly", rollover_enabled: 0, warn_pct: 80, critical_pct: 100, is_active: 1, category_color: "#00d4ff",
         }
+        if r.is_active == 0 {
+            continue
+        }
+        let win: PeriodWindow = anchor_window(anchor, r.period)
+        let spent: i64 = budget_spent(user_id, r.category_id, win.start, win.end)?
         total_amount += r.amount_cents
-        let win: PeriodWindow = period_window(r.period)
-        total_spent += budget_spent(user_id, r.category_id, win.start, win.end)?
+        total_spent += spent
+        match r.category_id {
+            .Some(_) => covered_exp += spent
+            .None => has_overall = true
+        }
     }
+    let unbudgeted: i64 = if has_overall || month_exp <= 0 { 0 } else { month_exp - covered_exp }
+    let remaining: i64 = total_amount - total_spent
     let total_txt: str = fmt_mad(total_amount)
     let spent_txt: str = fmt_mad(total_spent)
-    s.push("<div class=\"grid g4\" style=\"margin-bottom:20px\">\n<div class=\"card\"><div class=\"kpi-lbl\">إجمالي السقوف</div><div class=\"kpi-val amount priv\">$total_txt</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">المصروف ضمنها</div><div class=\"kpi-val amount neg priv\">$spent_txt</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">عدد الميزانيات</div><div class=\"kpi-val\">${rows.len()}</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">الفترة</div><div class=\"kpi-val\" style=\"font-size:1rem\">$anchor_lbl</div></div>\n</div>\n")
+    let rem_txt: str = fmt_mad(remaining)
+    let unb_txt: str = fmt_mad(unbudgeted)
+    s.push("<div class=\"statsbar\">\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--cyan)\"></i>إجمالي الحدود</div><div class=\"cv mono priv\">$total_txt <small>MAD</small></div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--red)\"></i>إنفاق الفترة</div><div class=\"cv mono priv\">$spent_txt <small>MAD</small></div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--green)\"></i>المتبقي</div><div class=\"cv mono priv\">$rem_txt <small>MAD</small></div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--amber)\"></i>خارج الميزانيات</div><div class=\"cv mono priv\">$unb_txt <small>MAD</small></div></div>\n</div>\n")
+    // بطاقات الميزانيات
     if rows.len() == 0 {
-        let emp: str = empty_state("🎯", "لا ميزانيات — ضع سقفاً لإنفاقك وابدأ الانضباط")
-        s.push("<div class=\"card\">$emp</div>")
+        s.push("<div style=\"border:2px dashed color-mix(in srgb,var(--b) 50%,transparent);padding:56px 20px;text-align:center\">\n<div class=\"mono\" style=\"color:var(--t4);font-size:.75rem;letter-spacing:2px\">// لا توجد ميزانيات نشطة في $anchor_lbl //</div>\n<button class=\"btn btn-primary\" data-open=\"budModal\" style=\"margin-top:16px\">$plus_ic أنشئ أول ميزانية</button>\n</div>\n")
     } else {
         let gear_ic: str = icon("gear")
-        s.push("<div class=\"grid g2\">\n")
+        s.push("<div class=\"grid g3\" style=\"margin:20px 0\">\n")
         for i in 0..rows.len() {
             let r: BudgetRow = rows.get(i) ?? BudgetRow {
-                id: 0, uuid: "", category_id: .None, category_name: "", amount_cents: 0, period: "monthly", rollover_enabled: 0, warn_pct: 80, critical_pct: 100, is_active: 1,
+                id: 0, uuid: "", category_id: .None, category_name: "", amount_cents: 0, period: "monthly", rollover_enabled: 0, warn_pct: 80, critical_pct: 100, is_active: 1, category_color: "#00d4ff",
             }
-            let win: PeriodWindow = period_window(r.period)
+            let win: PeriodWindow = anchor_window(anchor, r.period)
+            let spent: i64 = budget_spent(user_id, r.category_id, win.start, win.end)?
+            let allowance: i64 = r.amount_cents
+            let rollover: i64 = 0
+            if r.rollover_enabled == 1 {
+                rollover = rollover_leftover(user_id, r.category_id, r.period, r.amount_cents, win.start)?
+                allowance += rollover
+            }
+            let status: str = budget_status(spent, allowance, r.warn_pct, r.critical_pct)
+            let (status_lbl, status_color): (str, str) = if status == "exceeded" {
+                ("تجاوز", "var(--red)")
+            } else if status == "warning" {
+                ("اقتراب", "var(--amber)")
+            } else {
+                ("ضمن الحد", "var(--green)")
+            }
+            let pct: i64 = if allowance > 0 { spent * 100 / allowance } else { 100 }
+            let pct_txt: str = fmt_pct(pct.to_f64())
+            let bar_w: i64 = if pct > 100 { 100 } else { pct }
+            let remaining: i64 = allowance - spent
+            let remaining_txt: str = fmt_mad(if remaining > 0 { remaining } else { 0 })
+            let spent_txt2: str = fmt_mad(spent)
+            let allowance_txt: str = fmt_mad(allowance)
+            let cat_color: str = if r.category_color.len() > 0 { r.category_color } else { "#00d4ff" }
+            // توقع نهاية الفترة / تحذير التجاوز
+            let foot_html: str = if status == "exceeded" {
+                "<div style=\"border:1px solid color-mix(in srgb,var(--red) 27%,transparent);color:var(--red);background:color-mix(in srgb,var(--red) 5%,transparent);font-size:.65rem;padding:6px 8px;margin-top:8px\">⚠ يُتوقع تجاوز الحد — راقب إنفاقك</div>"
+            } else if win.days_left > 0 && win.length_days > 0 && spent > 0 {
+                let passed: i64 = win.length_days - win.days_left + 1
+                let daily: i64 = spent / passed
+                let projected: i64 = daily * win.length_days
+                if projected > allowance {
+                    "<div style=\"border:1px solid color-mix(in srgb,var(--red) 27%,transparent);color:var(--red);background:color-mix(in srgb,var(--red) 5%,transparent);font-size:.65rem;padding:6px 8px;margin-top:8px\">⚠ يُتوقع تجاوز الحد — راقب إنفاقك</div>"
+                } else {
+                    let proj_txt: str = fmt_mad(projected)
+                    "<div class=\"mono\" style=\"font-size:.6rem;color:var(--t4);margin-top:8px\">توقع نهاية الفترة: ~$proj_txt MAD</div>"
+                }
+            } else {
+                ""
+            }
+            let ro_badge: str = if rollover > 0 {
+                let ro_txt: str = fmt_mad(rollover)
+                "<span class=\"mono\" style=\"font-size:.52rem;letter-spacing:1px;border:1px solid color-mix(in srgb,var(--cyan) 33%,transparent);color:var(--cyan);background:color-mix(in srgb,var(--cyan) 5%,transparent);padding:1px 6px;flex-shrink:0\">+$ro_txt مُرحَّل</span>"
+            } else {
+                ""
+            }
+            let rid: str = "${r.id}"
+            let edit_btn: str = "<button class=\"icon-btn\" data-open=\"budEdit$rid\" title=\"تعديل\">$gear_ic</button>"
+            let modal: str = budget_edit_modal(r, cats, csrf)
+            s.push("<div class=\"bud-card\">\n<i class=\"strip\" style=\"background:$cat_color\"></i>\n<div class=\"bh\">\n<div class=\"bl\"><span class=\"cat-dot\" style=\"background:$cat_color\"></span><strong>${esc(r.category_name)}</strong>$ro_badge</div>\n<div style=\"display:flex;gap:6px;flex-shrink:0\">$edit_btn\n<form method=\"POST\" action=\"/budgets/${r.uuid}/delete\" data-confirm=\"حذف الميزانية؟\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"icon-btn del\" type=\"submit\" title=\"حذف\">\n<svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M4 5h12M8 5V3.5h4V5M6 5l.7 11h6.6L14 5M8.5 8v5M11.5 8v5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>\n</button></form>\n</div>\n</div>\n<div class=\"pbar bud-bar\" style=\"background:color-mix(in srgb,$status_color 8%,transparent);margin-bottom:8px\"><i style=\"width:$bar_w%;background:linear-gradient(90deg,$cat_color,$status_color)\"></i></div>\n<div class=\"bv\">\n<span class=\"mono\" style=\"font-weight:700\">$spent_txt2 <small style=\"color:var(--t4)\">/ $allowance_txt</small></span>\n<span class=\"mono\" style=\"font-weight:700;border:1px solid color-mix(in srgb,$status_color 33%,transparent);color:$status_color;background:color-mix(in srgb,$status_color 5%,transparent);padding:1px 8px\" dir=\"ltr\">$pct_txt — $status_lbl</span>\n</div>\n<div class=\"mono\" style=\"display:flex;justify-content:space-between;font-size:.6rem;color:var(--t3)\">\n<span>متبقي: <span class=\"priv\">$remaining_txt</span></span>\n<span>${win.days_left} يوم</span>\n</div>\n$foot_html\n</div>\n$modal\n")
+        }
+        s.push("</div>\n")
+        // الميزانية مقابل الإنفاق + رؤى الشهر
+        s.push("<div class=\"grid g2\">\n<div class=\"card\">\n<div class=\"card-h\" style=\"margin-bottom:14px\"><div class=\"card-t\">الميزانية مقابل الإنفاق</div><span class=\"panel-badge\">BUDGET vs ACTUAL</span></div>\n")
+        // شريطا المقارنة لكل ميزانية تصنيف
+        let has_cat_budgets: bool = false
+        let max_eff: i64 = 1
+        for i in 0..rows.len() {
+            let r: BudgetRow = rows.get(i) ?? BudgetRow { id: 0, uuid: "", category_id: .None, category_name: "", amount_cents: 0, period: "monthly", rollover_enabled: 0, warn_pct: 80, critical_pct: 100, is_active: 1, category_color: "#00d4ff" }
+            if r.category_id is .Some {
+                has_cat_budgets = true
+                let win: PeriodWindow = anchor_window(anchor, r.period)
+                let spent: i64 = budget_spent(user_id, r.category_id, win.start, win.end)?
+                if r.amount_cents > max_eff {
+                    max_eff = r.amount_cents
+                }
+                if spent > max_eff {
+                    max_eff = spent
+                }
+            }
+        }
+        if !has_cat_budgets {
+            s.push("<div style=\"color:var(--t4);text-align:center;padding:40px 10px;font-size:.8rem\">لا توجد ميزانيات تصنيفات لعرض المقارنة</div>")
+        } else {
+            s.push("<div style=\"display:flex;gap:20px;margin-bottom:16px\">\n<span style=\"display:flex;align-items:center;gap:6px;font-size:.7rem;color:var(--t3)\"><i style=\"width:16px;height:8px;background:color-mix(in srgb,var(--cyan) 40%,transparent);display:inline-block\"></i>الحد الفعّال</span>\n<span style=\"display:flex;align-items:center;gap:6px;font-size:.7rem;color:var(--t3)\"><i style=\"width:16px;height:8px;background:var(--green);display:inline-block\"></i>الإنفاق الفعلي</span>\n</div>\n")
+            for i in 0..rows.len() {
+                let r: BudgetRow = rows.get(i) ?? BudgetRow { id: 0, uuid: "", category_id: .None, category_name: "", amount_cents: 0, period: "monthly", rollover_enabled: 0, warn_pct: 80, critical_pct: 100, is_active: 1, category_color: "#00d4ff" }
+                let .Some(_) = r.category_id else {
+                    continue
+                }
+                let win: PeriodWindow = anchor_window(anchor, r.period)
+                let spent: i64 = budget_spent(user_id, r.category_id, win.start, win.end)?
+                let allowance: i64 = r.amount_cents
+                if r.rollover_enabled == 1 {
+                    allowance += rollover_leftover(user_id, r.category_id, r.period, r.amount_cents, win.start)?
+                }
+                let status: str = budget_status(spent, allowance, r.warn_pct, r.critical_pct)
+                let st_color: str = if status == "exceeded" { "var(--red)" } else if status == "warning" { "var(--amber)" } else { "var(--green)" }
+                let pct: i64 = if allowance > 0 { spent * 100 / allowance } else { 100 }
+                let pct_txt: str = fmt_pct(pct.to_f64())
+                let eff_w: i64 = allowance * 100 / max_eff
+                let spent_w: i64 = spent * 100 / max_eff
+                if spent_w > 100 {
+                    spent_w = 100
+                }
+                let eff_txt: str = fmt_mad(allowance)
+                let sp_txt: str = fmt_mad(spent)
+                let cat_color: str = if r.category_color.len() > 0 { r.category_color } else { "#00d4ff" }
+                s.push("<div style=\"margin-bottom:14px\">\n<div style=\"display:flex;justify-content:space-between;align-items:center;margin-bottom:6px\">\n<span style=\"display:flex;align-items:center;gap:8px;min-width:0\"><span class=\"cat-dot\" style=\"background:$cat_color\"></span><strong style=\"font-size:.8rem\">${esc(r.category_name)}</strong></span>\n<span class=\"mono\" style=\"font-weight:700;color:$st_color\" dir=\"ltr\">$pct_txt</span>\n</div>\n<div style=\"display:flex;flex-direction:column;gap:4px\">\n<div style=\"height:7px;background:color-mix(in srgb,var(--cyan) 8%,transparent)\"><i style=\"display:block;height:7px;width:$eff_w%;background:color-mix(in srgb,var(--cyan) 40%,transparent)\"></i></div>\n<div style=\"height:7px;background:color-mix(in srgb,$st_color 8%,transparent)\"><i style=\"display:block;height:7px;width:$spent_w%;background:$st_color\"></i></div>\n</div>\n<div class=\"mono\" style=\"display:flex;justify-content:space-between;font-size:.6rem;color:var(--t4)\">\n<span>الحد: <span class=\"priv\">$eff_txt</span></span>\n<span>صُرف: <span class=\"priv\">$sp_txt</span></span>\n</div>\n</div>\n")
+            }
+        }
+        s.push("</div>\n")
+        // رؤى الشهر
+        s.push("<div class=\"card\">\n<div class=\"card-h\" style=\"margin-bottom:14px\"><div class=\"card-t\">رؤى الشهر</div><span class=\"panel-badge\">INSIGHTS</span></div>\n<div style=\"display:flex;flex-direction:column;gap:12px\">\n")
+        // الأكثر تجاوزاً / أفضل التزام / إنفاق خارج التغطية / فوائض مُرحّلة
+        let worst_idx: i64 = -1
+        let worst_pct: i64 = -1
+        let best_idx: i64 = -1
+        let best_pct: i64 = 1000000
+        let rollover_total: i64 = 0
+        let any_exceeded: bool = false
+        for i in 0..rows.len() {
+            let r: BudgetRow = rows.get(i) ?? BudgetRow { id: 0, uuid: "", category_id: .None, category_name: "", amount_cents: 0, period: "monthly", rollover_enabled: 0, warn_pct: 80, critical_pct: 100, is_active: 1, category_color: "#00d4ff" }
+            let win: PeriodWindow = anchor_window(anchor, r.period)
+            let spent: i64 = budget_spent(user_id, r.category_id, win.start, win.end)?
+            let allowance: i64 = r.amount_cents
+            if r.rollover_enabled == 1 {
+                let ro: i64 = rollover_leftover(user_id, r.category_id, r.period, r.amount_cents, win.start)?
+                allowance += ro
+                rollover_total += ro
+            }
+            let status: str = budget_status(spent, allowance, r.warn_pct, r.critical_pct)
+            let pct: i64 = if allowance > 0 { spent * 100 / allowance } else { 100 }
+            let .Some(_) = r.category_id else {
+                continue
+            }
+            if spent > 0 || status == "exceeded" {
+                if status == "exceeded" && pct > worst_pct {
+                    worst_pct = pct
+                    worst_idx = i.to_i64()
+                }
+                if spent > 0 && pct < best_pct {
+                    best_pct = pct
+                    best_idx = i.to_i64()
+                }
+            }
+        }
+        // تحديد وجود تجاوز ضمن ميزانيات التصنيفات
+        for i in 0..rows.len() {
+            let r: BudgetRow = rows.get(i) ?? BudgetRow { id: 0, uuid: "", category_id: .None, category_name: "", amount_cents: 0, period: "monthly", rollover_enabled: 0, warn_pct: 80, critical_pct: 100, is_active: 1, category_color: "#00d4ff" }
+            let win: PeriodWindow = anchor_window(anchor, r.period)
             let spent: i64 = budget_spent(user_id, r.category_id, win.start, win.end)?
             let allowance: i64 = r.amount_cents
             if r.rollover_enabled == 1 {
                 allowance += rollover_leftover(user_id, r.category_id, r.period, r.amount_cents, win.start)?
             }
-            let status: str = budget_status(spent, allowance, r.warn_pct, r.critical_pct)
-            let remaining: i64 = allowance - spent
-            let pct: i64 = if allowance > 0 { spent * 100 / allowance } else { 100 }
-            let pct_txt: str = fmt_pct(pct.to_f64())
-            let bar_cls: str = if status == "exceeded" { "pbar crit" } else if status == "warning" { "pbar warn" } else { "pbar" }
-            let status_pill: str = if status == "exceeded" { "<span class=\"pill red\">تجاوزت الحد</span>" } else if status == "warning" { "<span class=\"pill gold\">اقتربت من الحد</span>" } else { "<span class=\"pill green\">تحت السيطرة</span>" }
-            let remaining_txt: str = fmt_mad(remaining)
-            let spent_txt2: str = fmt_mad(spent)
-            let allowance_txt: str = fmt_mad(allowance)
-            let period_lbl: str = if r.period == "weekly" { "أسبوعية" } else if r.period == "yearly" { "سنوية" } else { "شهرية" }
-            // توقع نهاية الفترة
-            let projection: str = ""
-            if win.days_left > 0 && win.length_days > 0 && spent > 0 {
-                let daily: i64 = spent / (win.length_days - win.days_left + 1)
-                let projected: i64 = daily * win.length_days
-                let proj_txt: str = fmt_mad(projected)
-                projection = "<div class=\"kpi-lbl\">متوقع بنهاية الفترة: <span class=\"mono priv\">$proj_txt</span> MAD</div>"
+            if budget_status(spent, allowance, r.warn_pct, r.critical_pct) == "exceeded" {
+                any_exceeded = true
             }
-            let overrun: str = if status == "exceeded" {
-                "<div class=\"kpi-lbl down\">تجاوزت الحد بالفعل</div>"
-            } else {
-                projection
-            }
-            let ro_pill: str = if r.rollover_enabled == 1 { "<span class=\"pill cyan\">ترحيل</span>" } else { "" }
-            let rid: str = "${r.id}"
-            let edit_btn: str = "<button class=\"icon-btn\" data-open=\"budEdit$rid\" title=\"تعديل\">$gear_ic</button>"
-            let modal: str = budget_edit_modal(r, cats, csrf)
-            s.push("<div class=\"card\">\n<div class=\"card-h\"><div class=\"card-t\">${esc(r.category_name)} $ro_pill</div>$edit_btn</div>\n<div style=\"display:flex;gap:10px;align-items:baseline;flex-wrap:wrap\"><span class=\"kpi-val amount priv\">$spent_txt2</span><span class=\"kpi-lbl\">من <span class=\"priv\">$allowance_txt</span> · $period_lbl</span>$status_pill</div>\n<div class=\"$bar_cls\" style=\"margin:12px 0\"><i style=\"width:$pct_txt\"></i></div>\n<div class=\"kpi-lbl\">المتبقي: <span class=\"amount priv\">$remaining_txt</span> · $pct_txt من السقف · متبقٍ ${win.days_left} يوم</div>\n$overrun\n<form method=\"POST\" action=\"/budgets/${r.uuid}/delete\" data-confirm=\"حذف الميزانية؟\" style=\"margin-top:10px\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-danger btn-sm\" type=\"submit\">حذف</button></form>\n</div>\n$modal\n")
         }
-        s.push("</div>")
+        if worst_idx >= 0 {
+            let r: BudgetRow = rows.get(worst_idx.to_u64()) ?? BudgetRow { id: 0, uuid: "", category_id: .None, category_name: "", amount_cents: 0, period: "monthly", rollover_enabled: 0, warn_pct: 80, critical_pct: 100, is_active: 1, category_color: "#00d4ff" }
+            let name: str = esc(r.category_name)
+            s.push(insight_html("الأكثر تجاوزًا", "«$name» تجاوزت حدّها بنسبة $worst_pct% — راجع إنفاق هذا التصنيف.", "var(--red)"))
+        } else {
+            s.push(insight_html("انضباط ممتاز", "لا توجد ميزانيات متجاوزة هذا الشهر — استمر!", "var(--green)"))
+        }
+        if best_idx >= 0 {
+            let r: BudgetRow = rows.get(best_idx.to_u64()) ?? BudgetRow { id: 0, uuid: "", category_id: .None, category_name: "", amount_cents: 0, period: "monthly", rollover_enabled: 0, warn_pct: 80, critical_pct: 100, is_active: 1, category_color: "#00d4ff" }
+            let name: str = esc(r.category_name)
+            s.push(insight_html("أفضل التزام", "«$name» عند $best_pct% فقط من حدّها.", "var(--green)"))
+        }
+        if unbudgeted > 0 {
+            let unb_txt: str = fmt_mad(unbudgeted)
+            s.push(insight_html("إنفاق خارج التغطية", "$unb_txt MAD صُرفت دون ميزانية — خصّص لها حدًا.", "var(--amber)"))
+        } else {
+            s.push(insight_html("تغطية كاملة", "كل إنفاقك هذا الشهر داخل ميزانياتك.", "var(--green)"))
+        }
+        if rollover_total > 0 {
+            let ro_txt: str = fmt_mad(rollover_total)
+            s.push(insight_html("فوائض مُرحّلة", "أُضيف $ro_txt MAD من فوائض الفترة الماضية.", "var(--cyan)"))
+        }
+        let _ = any_exceeded
+        s.push("</div>\n</div>\n</div>\n")
     }
     let create_modal: str = budget_form_modal("budModal", "ميزانية جديدة", "/budgets", .None, cats, csrf)
     s.push(create_modal)
     s
+}
+
+/// بطاقة رأي ملونة (BudgetInsights).
+fn insight_html(title: str, desc: str, color: str) -> str {
+    "<div style=\"background:color-mix(in srgb,$color 5%,transparent);border:1px solid color-mix(in srgb,$color 20%,transparent);padding:12px\">\n<div style=\"display:flex;align-items:center;gap:8px;font-weight:700;font-size:.78rem;color:$color\"><span style=\"width:8px;height:8px;border-radius:999px;background:$color\"></span>$title</div>\n<p style=\"color:var(--t2);font-size:.72rem;line-height:1.9;margin-top:4px\">$desc</p>\n</div>"
 }
 
 fn prev_month(ym: str) -> str {
@@ -445,7 +644,7 @@ fn prev_month_dates(py: i32, pm: u32) -> (std.time.Date, std.time.Date, std.time
 
 fn budget_by_uuid(user_id: i64, uuid: str) -> Option<BudgetRow> needs { sql.Db } fails { sql.Error } {
     sql.query_opt<BudgetRow>(
-        "SELECT b.id, b.uuid, b.category_id, COALESCE(c.name, 'ميزانية شاملة') AS category_name, b.amount_cents, b.period, b.rollover_enabled, CAST(b.warn_pct AS INTEGER) AS warn_pct, CAST(b.critical_pct AS INTEGER) AS critical_pct, b.is_active FROM budgets b LEFT JOIN categories c ON b.category_id = c.id WHERE b.uuid = ? AND b.user_id = ? AND b.deleted_at IS NULL",
+        "SELECT b.id, b.uuid, b.category_id, COALESCE(c.name, 'ميزانية شاملة') AS category_name, b.amount_cents, b.period, b.rollover_enabled, CAST(b.warn_pct AS INTEGER) AS warn_pct, CAST(b.critical_pct AS INTEGER) AS critical_pct, b.is_active, COALESCE(c.color_hex, '#00d4ff') AS category_color FROM budgets b LEFT JOIN categories c ON b.category_id = c.id WHERE b.uuid = ? AND b.user_id = ? AND b.deleted_at IS NULL",
         [sql.text(uuid), sql.int(user_id)],
     )?
 }
@@ -488,7 +687,7 @@ pub fn check_budget_alerts_impl(user_id: i64, category_id: Option<i64>) needs { 
     let rows: std.Vec<BudgetRow> = budgets_of(user_id, "")?
     for i in 0..rows.len() {
         let b: BudgetRow = rows.get(i) ?? BudgetRow {
-            id: 0, uuid: "", category_id: .None, category_name: "", amount_cents: 0, period: "monthly", rollover_enabled: 0, warn_pct: 80, critical_pct: 100, is_active: 1,
+            id: 0, uuid: "", category_id: .None, category_name: "", amount_cents: 0, period: "monthly", rollover_enabled: 0, warn_pct: 80, critical_pct: 100, is_active: 1, category_color: "#00d4ff",
         }
         if b.is_active == 0 {
             continue

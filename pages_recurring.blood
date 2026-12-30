@@ -72,7 +72,7 @@ pub fn page_recurring(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.
 
 fn build_recurring_page(rules: std.Vec<RuleRow>, inbox: std.Vec<OccurrenceRow>, cats: std.Vec<CategoryRow>, accs: std.Vec<AccountRow>, user_id: i64, csrf: str) -> str needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
     let plus_ic: str = icon("plus")
-    let s: str = page_head("الالتزامات المتكررة", "راتبك وفواتيرك وتزامتك — تعمل تلقائياً", "<button class=\"btn btn-primary\" data-open=\"ruleModal\">$plus_ic التزام جديد</button>")
+    let s: str = "<div class=\"page-head\"><div><div class=\"page-title\">الالتزامات المتكررة</div><div class=\"page-sub\">كراء المنزل، الاشتراكات، الأقساط — ثبّتها مرة وسجّلْها وحدها كل مرة</div></div><button class=\"btn btn-primary\" data-open=\"ruleModal\">$plus_ic التزام جديد</button></div>"
     let monthly_exp: i64 = 0
     let monthly_inc: i64 = 0
     let active_n: i64 = 0
@@ -98,28 +98,56 @@ fn build_recurring_page(rules: std.Vec<RuleRow>, inbox: std.Vec<OccurrenceRow>, 
     let exp_txt: str = fmt_mad(monthly_exp)
     let inc_txt: str = fmt_mad(monthly_inc)
     let net_txt: str = fmt_mad(net)
-    let _ = upcoming7
-    s.push("<div class=\"grid g4\" style=\"margin-bottom:20px\">\n<div class=\"card\"><div class=\"kpi-lbl\">مصاريف شهرية متوقعة</div><div class=\"kpi-val amount neg priv\">$exp_txt</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">مداخيل شهرية متوقعة</div><div class=\"kpi-val amount pos priv\">$inc_txt</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">الصافي الشهري</div><div class=\"kpi-val amount priv\">$net_txt</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">نشط / موقوف</div><div class=\"kpi-val\">$active_n / $paused_n</div></div>\n</div>\n")
-    // صندوق «يحتاج قرارك»
+    let net_cls: str = if net >= 0 { "var(--green)" } else { "var(--red)" }
+    // القادم خلال 7 أيام
+    let today: str = today_iso()
+    for i in 0..rules.len() {
+        let r: RuleRow = rules.get(i) ?? RuleRow {
+            id: 0, uuid: "", name: "", type: "expense", amount_cents: 0, frequency: "monthly", start_date: "", end_date: .None, is_active: 1, auto_generate: 1, next_due_at: "", suspended_reason: .None, category_id: 0, category_name: "", account_id: 0, account_name: "",
+        }
+        if r.is_active == 1 && r.next_due_at.len() >= 10 {
+            let dd: i64 = days_between(today, r.next_due_at)
+            if dd >= 0 && dd <= 7 {
+                upcoming7 += 1
+            }
+        }
+    }
+    let action_n: i64 = inbox.len().to_i64()
+    s.push("<div class=\"statsbar\" style=\"grid-template-columns:repeat(5,1fr)\">\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--red)\"></i>التزامات شهرية</div><div class=\"cv mono priv\">$exp_txt <small>MAD</small></div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--cyan)\"></i>دخل شهري متوقع</div><div class=\"cv mono priv\">$inc_txt <small>MAD</small></div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:$net_cls\"></i>الصافي المتوقع</div><div class=\"cv mono priv\" style=\"color:$net_cls\">$net_txt <small>MAD</small></div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--gold)\"></i>القادم خلال 7 أيام</div><div class=\"cv mono\">$upcoming7</div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--amber)\"></i>تحتاج إجراءك</div><div class=\"cv mono\" style=\"color:var(--amber)\">$action_n</div></div>\n</div>\n")
+    // صندوق «تحتاج إجراءك» (OccurrenceCard)
     if inbox.len() > 0 {
-        let lightning_ic: str = icon("lightning")
-        s.push("<div class=\"card\" style=\"border-color:var(--gold);margin-bottom:18px\">\n<div class=\"card-h\"><div class=\"card-t\" style=\"color:var(--gold)\">$lightning_ic يحتاج قرارك (${inbox.len()})</div></div>\n")
+        let n_inbox: str = "${inbox.len()}"
+        s.push("<div class=\"card\" style=\"border-color:color-mix(in srgb,var(--amber) 27%,transparent);margin-bottom:20px\">\n<div class=\"card-h\" style=\"margin-bottom:12px\"><div class=\"card-t\" style=\"color:var(--amber)\"><span style=\"width:8px;height:8px;border-radius:999px;background:var(--amber);display:inline-block\"></span> تحتاج إجراءك <span class=\"mono\" style=\"font-size:.62rem;border:1px solid color-mix(in srgb,var(--amber) 33%,transparent);color:var(--amber);padding:1px 8px\">$n_inbox</span></div><span class=\"panel-badge\">ACTION REQUIRED</span></div>\n<div style=\"display:flex;flex-direction:column;gap:8px\">\n")
         for i in 0..inbox.len() {
             let o: OccurrenceRow = inbox.get(i) ?? OccurrenceRow {
                 id: 0, recurring_rule_id: 0, due_date: "", status: "pending", amount_cents: 0, type: "expense", account_name: "", category_name: "", rule_name: "", transaction_id: .None,
             }
             let amount_txt: str = fmt_mad(o.amount_cents)
-            let status_lbl: str = if o.status == "pending" { "بانتظار موافقتك" } else if o.status == "needs_review" { "متأكرة — تحتاج مراجعة" } else { "فشلت" }
-            let status_pill: str = if o.status == "pending" { "pill gold" } else if o.status == "needs_review" { "pill red" } else { "pill gray" }
+            let (status_lbl, status_color): (str, str) = if o.status == "needs_review" {
+                ("تحتاج مراجعتك", "var(--amber)")
+            } else if o.status == "failed" {
+                ("فشل التسجيل", "var(--red)")
+            } else {
+                ("بانتظار قرارك", "var(--cyan)")
+            }
             let type_lbl: str = tx_type_label(o.type)
+            let arrow: str = if o.type == "income" { "↑" } else { "↓" }
+            let type_color: str = if o.type == "income" { "var(--cyan)" } else { "var(--red)" }
             let rule_nm: str = esc(o.rule_name)
             let cat_nm: str = esc(o.category_name)
             let acc_nm: str = esc(o.account_name)
             let due_dt: str = o.due_date
             let oid: str = "${o.id}"
-            s.push("<div style=\"display:flex;gap:12px;align-items:center;padding:10px;border-bottom:1px solid var(--b);flex-wrap:wrap\">\n<div style=\"flex:1;min-width:180px\"><strong>$rule_nm</strong><div class=\"kpi-lbl\">$cat_nm · $acc_nm · $type_lbl · <span class=\"mono\">$due_dt</span></div></div>\n<span class=\"amount priv\">$amount_txt</span>\n<span class=\"$status_pill\">$status_lbl</span>\n<div style=\"display:flex;gap:6px\">\n<form method=\"POST\" action=\"/recurring-occurrences/$oid/approve\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-primary btn-sm\" type=\"submit\">موافقة</button></form>\n<form method=\"POST\" action=\"/recurring-occurrences/$oid/skip\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-sm\" type=\"submit\">تخطي</button></form>\n</div>\n</div>\n")
+            let note_html: str = if o.status == "needs_review" {
+                "<div style=\"color:var(--amber);font-size:.6rem\">استحقاق فائت أقدم من أسبوعين — سجّله بتاريخه الأصلي أو تجاوزه.</div>"
+            } else if o.status == "failed" {
+                "<div style=\"color:var(--red);font-size:.6rem\">فشل التسجيل: سبب غير معروف — سجّلها يدويًا من المعاملات أو تجاوزها.</div>"
+            } else {
+                ""
+            }
+            s.push("<div style=\"display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border:1px solid color-mix(in srgb,$status_color 27%,transparent);background:color-mix(in srgb,$status_color 4%,transparent);padding:12px\">\n<div style=\"min-width:0;display:flex;flex-direction:column;gap:4px\">\n<div style=\"display:flex;align-items:center;gap:8px\"><strong style=\"font-size:.85rem\">$rule_nm</strong><span class=\"mono\" style=\"font-size:.62rem;font-weight:700;border:1px solid color-mix(in srgb,$type_color 33%,transparent);color:$type_color;background:color-mix(in srgb,$type_color 5%,transparent);padding:1px 6px\" dir=\"ltr\">$arrow $amount_txt MAD</span><span class=\"mono\" style=\"font-size:.55rem;color:$status_color\">$status_lbl · $type_lbl</span></div>\n<div class=\"mono\" style=\"font-size:.6rem;color:var(--t3);display:flex;gap:8px;flex-wrap:wrap\"><span style=\"color:$status_color\">استحقاق $due_dt</span><span>·</span><span>$acc_nm</span><span>·</span><span>$cat_nm</span></div>\n$note_html\n</div>\n<div style=\"display:flex;gap:8px;flex-shrink:0\">\n<form method=\"POST\" action=\"/recurring-occurrences/$oid/approve\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-sm\" type=\"submit\" style=\"border-color:color-mix(in srgb,var(--green) 53%,transparent);color:var(--green);background:var(--trace)\"><svg width=\"13\" height=\"13\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><path d=\"M4 10l4 4 8-9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg> سجّل المعاملة</button></form>\n<form method=\"POST\" action=\"/recurring-occurrences/$oid/skip\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-sm\" type=\"submit\"><svg width=\"13\" height=\"13\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><path d=\"M5 5l10 10M15 5L5 15\" stroke-linecap=\"round\"/></svg> تجاوز</button></form>\n</div>\n</div>\n")
         }
-        s.push("</div>\n")
+        s.push("</div>\n<div style=\"color:var(--t4);font-size:.62rem;margin-top:12px\">«سجّل المعاملة» ينشئ معاملة بتاريخ الاستحقاق الأصلي ويغير الرصيد الآن. «تجاوز» لا يمس الرصيد إطلاقًا.</div>\n</div>\n")
     }
     // القواعد
     if rules.len() == 0 {
@@ -137,7 +165,7 @@ fn build_recurring_page(rules: std.Vec<RuleRow>, inbox: std.Vec<OccurrenceRow>, 
             let rule_nm: str = esc(r.name)
             let cat_nm: str = esc(r.category_name)
             let acc_nm: str = esc(r.account_name)
-            let due_dt: str = r.next_due_at
+            let due_dt: str = r.next_due_at.clone()
             let auto_lbl: str = if r.auto_generate == 1 { "<span class=\"pill cyan\">تلقائي</span>" } else { "<span class=\"pill gold\">اسألني</span>" }
             let status_pill: str = if r.is_active == 1 { "<span class=\"pill green\">نشط</span>" } else { "<span class=\"pill red\">موقوف</span>" }
             let type_pill: str = if r.type == "income" { "<span class=\"pill green\">دخل</span>" } else { "<span class=\"pill red\">مصروف</span>" }
@@ -146,7 +174,12 @@ fn build_recurring_page(rules: std.Vec<RuleRow>, inbox: std.Vec<OccurrenceRow>, 
                 .None => ""
             }
             let toggle_lbl: str = if r.is_active == 1 { "إيقاف" } else { "تشغيل" }
-            s.push("<tr><td>$rule_nm $suspend_note</td><td>$cat_nm</td><td>$acc_nm</td><td>$type_pill</td><td class=\"mono\">$freq_lbl</td><td class=\"amount priv\">$amount_txt</td><td class=\"mono\">$due_dt</td><td>$status_pill $auto_lbl</td><td style=\"white-space:nowrap\"><form method=\"POST\" action=\"/recurring/${r.uuid}/toggle\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-sm\" type=\"submit\">$toggle_lbl</button></form></td></tr>\n")
+            let gear_ic: str = icon("gear")
+            let del_ic: str = "<svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M4 5h12M8 5V3.5h4V5M6 5l.7 11h6.6L14 5M8.5 8v5M11.5 8v5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+            let rid: str = "${r.id}"
+            let rule_uuid: str = r.uuid
+            let edit_modal_html: str = rule_form_modal("ruleEdit$rid", "تعديل الالتزام", "/recurring/$rule_uuid/update", .Some(r.clone()), cats, accs, csrf)
+            s.push("<tr><td>$rule_nm $suspend_note</td><td>$cat_nm</td><td>$acc_nm</td><td>$type_pill</td><td class=\"mono\">$freq_lbl</td><td class=\"amount priv\">$amount_txt</td><td class=\"mono\">$due_dt</td><td>$status_pill $auto_lbl</td><td style=\"white-space:nowrap\"><div style=\"display:flex;gap:6px\"><form method=\"POST\" action=\"/recurring/${r.uuid}/toggle\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-sm\" type=\"submit\">$toggle_lbl</button></form><button class=\"icon-btn\" data-open=\"ruleEdit$rid\" title=\"تعديل\">$gear_ic</button><form method=\"POST\" action=\"/recurring/${r.uuid}/delete\" data-confirm=\"حذف الالتزام؟\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"icon-btn del\" type=\"submit\" title=\"حذف\">$del_ic</button></form></div></td></tr>\n$edit_modal_html\n")
         }
         s.push("</tbody></table></div></div>\n")
         let _ = repeat_ic
@@ -537,6 +570,78 @@ pub fn handle_rule_store(req: http.Request, ctx: Ctx) -> http.Response needs { s
 }
 
 /// إيقاف/تشغيل قاعدة (toggle).
+/// تعديل التزام متكرر (RecurringController@update).
+pub fn handle_rule_update(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let .Some(uuid) = req.param(0u64) else {
+        return redirect("/recurring")
+    }
+    let .Some(old) = rule_by_uuid(user.id, uuid)? else {
+        return back_with_err(ctx, "/recurring", "الالتزام غير موجود")?
+    }
+    let pairs: std.Vec<(str, str)> = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+    let name: str = form_str(pairs, "name")
+    if name.len() == 0 {
+        return back_with_err(ctx, "/recurring", "الاسم مطلوب")?
+    }
+    let .Some(amount) = form_cents(pairs, "amount") else {
+        return back_with_err(ctx, "/recurring", "المبلغ غير صالح")?
+    }
+    if amount <= 0 {
+        return back_with_err(ctx, "/recurring", "المبلغ يجب أن يكون أكبر من صفر")?
+    }
+    let freq: str = form_str(pairs, "frequency")
+    if freq != "monthly" && freq != "weekly" && freq != "yearly" {
+        return back_with_err(ctx, "/recurring", "التكرار غير صالح")?
+    }
+    let .Some(category_id) = form_i64(pairs, "category_id") else {
+        return back_with_err(ctx, "/recurring", "التصنيف مطلوب")?
+    }
+    let .Some(account_id) = form_i64(pairs, "account_id") else {
+        return back_with_err(ctx, "/recurring", "الحساب مطلوب")?
+    }
+    let tx_type: str = form_str(pairs, "type")
+    let start: str = form_str(pairs, "start_date")
+    if start.len() == 0 {
+        return back_with_err(ctx, "/recurring", "تاريخ البداية مطلوب")?
+    }
+    let auto: i64 = if form_bool(pairs, "auto_generate") { 1 } else { 0 }
+    let stamp: str = now_stamp()
+    // الاستحقاق التالي من تاريخ البداية الجديد
+    let next_due: str = next_due_date(start, freq)
+    let _ = sql.exec(
+        "UPDATE recurring_rules SET name = ?, type = ?, amount_cents = ?, category_id = ?, account_id = ?, frequency = ?, start_date = ?, end_date = ?, auto_generate = ?, next_due_at = ?, updated_at = ? WHERE id = ?",
+        [
+            sql.text(name), sql.text(tx_type), sql.int(amount),
+            sql.int(category_id), sql.int(account_id), sql.text(freq),
+            sql.text(start),
+            match form_opt(pairs, "end_date") { .Some(d) => sql.text(d), .None => sql.null() },
+            sql.int(auto), sql.text(next_due), sql.text(stamp), sql.int(old.id),
+        ],
+    )?
+    back_with_ok(ctx, "/recurring", "تم تحديث الالتزام")?
+}
+
+/// حذف التزام متكرر (RecurringController@destroy).
+pub fn handle_rule_destroy(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(user) = ctx.user else {
+        return redirect("/login")
+    }
+    let .Some(uuid) = req.param(0u64) else {
+        return redirect("/recurring")
+    }
+    let .Some(old) = rule_by_uuid(user.id, uuid)? else {
+        return back_with_err(ctx, "/recurring", "الالتزام غير موجود")?
+    }
+    let stamp: str = now_stamp()
+    // الاستحقاقات المعلقة تُلغى، والالتزام يُحذف ناعماً
+    let _ = sql.exec("UPDATE recurring_occurrences SET status = 'skipped' WHERE recurring_rule_id = ? AND status IN ('pending', 'needs_review', 'failed')", [sql.int(old.id)])?
+    let _ = sql.exec("UPDATE recurring_rules SET deleted_at = ?, is_active = 0, updated_at = ? WHERE id = ?", [sql.text(stamp), sql.text(stamp), sql.int(old.id)])?
+    back_with_ok(ctx, "/recurring", "تم حذف الالتزام")?
+}
+
 pub fn handle_rule_toggle(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let .Some(user) = ctx.user else {
         return redirect("/login")
