@@ -910,6 +910,17 @@ svg.chart text { font-family: "Share Tech Mono", monospace; }
 .flow-legend .legend-it:hover { filter: brightness(1.2); }
 .fh-grid { display: grid; gap: 20px; grid-template-columns: 1fr; }
 @media (min-width: 1024px) { .fh-grid { grid-template-columns: 1.4fr 1fr; } }
+.acc-type-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.acc-type-btn { display: flex; flex-direction: column; align-items: center; border: 1px solid var(--b); background: var(--card2); color: var(--t3); padding: 10px 4px; cursor: pointer; transition: all .15s; font-family: inherit; }
+.acc-type-btn.on { border-color: #00e676; background: rgba(0,230,118,.08); color: #00e676; }
+.acc-palette { display: flex; flex-wrap: wrap; gap: 8px; border: 1px solid var(--b); background: var(--card2); padding: 12px; }
+.acc-swatch { width: 32px; height: 32px; border: 2px solid transparent; background: none; cursor: pointer; padding: 0; transition: transform .15s; }
+.acc-swatch i { display: block; width: 100%; height: 100%; }
+.acc-swatch:hover { transform: scale(1.1); }
+.acc-swatch.sel { border-color: var(--t1); transform: scale(1.1); }
+.acc-preview { display: flex; align-items: center; gap: 12px; border: 1px solid var(--b); background: var(--card2); padding: 12px; margin-bottom: 14px; }
+.acc-prev-ic { width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; border: 1px solid; flex-shrink: 0; }
+.acc-prev-name { font-size: .95rem; font-weight: 700; color: var(--t1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin: 4px 0 12px; }
 .acc-type-ic { width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; border: 1px solid; flex-shrink: 0; }
 .acc-name { font-family: "Rajdhani", "IBM Plex Sans Arabic", sans-serif; font-size: .95rem; font-weight: 700; color: var(--t1); display: flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
