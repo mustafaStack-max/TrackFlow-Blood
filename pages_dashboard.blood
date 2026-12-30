@@ -390,8 +390,8 @@ pub fn drill_drawer_html() -> str {
     "<div class=\"drill-wrap\" id=\"drillDrawer\" style=\"display:none\">\n<div class=\"drill-back\" onclick=\"tfDrillClose()\"></div>\n<aside class=\"drill-panel\">\n<div class=\"drill-head\">\n<div style=\"min-width:0\">\n<div class=\"t mono\" id=\"drillTitle\"></div>\n<div class=\"s\" id=\"drillSub\"></div>\n</div>\n<button class=\"x-btn\" onclick=\"tfDrillClose()\">✕</button>\n</div>\n<div class=\"drill-summary\" id=\"drillSummary\"></div>\n<div class=\"drill-body\" id=\"drillBody\"></div>\n<div class=\"drill-foot\"><button type=\"button\" id=\"drillAllBtn\">عرض الكل في المعاملات ←</button></div>\n</aside>\n</div>\n"
 }
 
-/// التفصيل خلف أي رقم في الرسوم (DrilldownController من الأصل).
-pub fn handle_drilldown(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db } fails { sql.Error } {
+/// التفصيل خلف أي رقم في الرسوم (DrilldownService من الأصل).
+pub fn handle_drilldown(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let .Some(user) = ctx.user else {
         return json_response(401, "{\"error\":\"unauthorized\"}")
     }
@@ -400,17 +400,29 @@ pub fn handle_drilldown(req: http.Request, ctx: Ctx) -> http.Response needs { sq
     let category: str = q_param(q, "category")
     let account: str = q_param(q, "account")
     let tx_type: str = q_param(q, "type")
-    let cond: str = "t.user_id = ? AND t.deleted_at IS NULL"
-    let params: std.Vec<sql.Val> = std.Vec.new()
-    if date.len() > 0 {
-        // تاريخ واحد: من التاريخ حتى نهايته
-        params.push(sql.int(user.id))
-        let dpat: str = "$date%"
-        cond = "t.user_id = ? AND t.deleted_at IS NULL AND t.transaction_date LIKE ?"
-        params.push(sql.text(dpat))
+    // فترة لوحة التحكم — نفس محلل التحليلات، والافتراضي «هذا الشهر»
+    let range_key: str = q_param(q, "range")
+    let from_q: str = q_param(q, "from")
+    let to_q: str = q_param(q, "to")
+    let eff_q: str = if range_key.len() > 0 {
+        q.clone()
+    } else if from_q.len() > 0 && to_q.len() > 0 {
+        "range=custom&from=$from_q&to=$to_q"
     } else {
-        params.push(sql.int(user.id))
+        "range=month"
     }
+    let win: RangeWindow = resolve_range(eff_q)
+    let range_out: str = if range_key.len() > 0 { range_key.clone() } else { "month".clone() }
+    // نافذة الاستعلام: نقرة يوم تضيّق النطاق إلى ذلك اليوم
+    let day_clicked: bool = date.len() > 0
+    let since_d: str = if day_clicked { date.clone() } else { win.start.clone() }
+    let until_d: str = if day_clicked { date.clone() } else { win.end.clone() }
+    // التاريخ قد يُخزَّن «YYYY-MM-DD» أو «YYYY-MM-DD HH:MM:SS» — نقارن الجزء التاريخي فقط
+    let cond: str = "t.user_id = ? AND t.deleted_at IS NULL AND substr(t.transaction_date, 1, 10) >= ? AND substr(t.transaction_date, 1, 10) <= ?"
+    let params: std.Vec<sql.Val> = std.Vec.new()
+    params.push(sql.int(user.id))
+    params.push(sql.text(since_d))
+    params.push(sql.text(until_d))
     if category.len() > 0 {
         if category == "none" {
             cond.push(" AND t.category_id IS NULL")
@@ -423,53 +435,74 @@ pub fn handle_drilldown(req: http.Request, ctx: Ctx) -> http.Response needs { sq
         cond.push(" AND t.account_id = ?")
         params.push(sql.text(account))
     }
-    if tx_type == "expense" || tx_type == "income" {
+    // الفئة/الحساب من مخططات المصروف تحديدًا — نظهر المصروف إلا عند نقرة يوم
+    let eff_type: str = if day_clicked { "" } else { tx_type }
+    if eff_type == "expense" || eff_type == "income" {
         cond.push(" AND t.type = ?")
-        params.push(sql.text(tx_type))
+        params.push(sql.text(eff_type))
     }
-    let query: str = "SELECT t.id AS id, t.uuid AS uuid, COALESCE(t.description, '') AS description, t.type AS type, t.amount_cents AS amount_cents, t.transaction_date AS transaction_date, t.payment_method AS payment_method, COALESCE(c.name, 'غير مصنف') AS category_name, COALESCE(c.color_hex, '#5c7269') AS category_color, a.name AS account_name FROM transactions t LEFT JOIN categories c ON t.category_id = c.id JOIN accounts a ON t.account_id = a.id WHERE "
+    let query: str = "SELECT t.id AS id, t.uuid AS uuid, COALESCE(t.description, '') AS description, t.type AS type, t.amount_cents AS amount_cents, t.transaction_date AS transaction_date, t.payment_method AS payment_method, COALESCE(c.name, 'غير مصنف') AS category_name, COALESCE(c.color_hex, '#5a8068') AS category_color, a.name AS account_name FROM transactions t LEFT JOIN categories c ON t.category_id = c.id JOIN accounts a ON t.account_id = a.id WHERE "
     query.push(cond)
-    query.push(" ORDER BY t.transaction_date DESC LIMIT 100")
+    // نقرة يوم = قصة اليوم زمنيًا من الصباح؛ نطاق أوسع = الأحدث أولًا
+    if day_clicked {
+        query.push(" ORDER BY t.transaction_date ASC, t.id ASC LIMIT 100")
+    } else {
+        query.push(" ORDER BY t.transaction_date DESC, t.id DESC LIMIT 100")
+    }
     let rows: std.Vec<TxJoinRow> = sql.query_as<TxJoinRow>(query, params)?
-    // الملخص (drillSummaryRows)
-    let count: i64 = 0
-    let income: i64 = 0
-    let expense: i64 = 0
+    // الملخص — بالدراهم (meta من DrilldownService)
+    let count: i64 = rows.len().to_i64()
+    let income_c: i64 = 0
+    let expense_c: i64 = 0
     for i in 0..rows.len() {
         let r: TxJoinRow = rows.get(i) ?? TxJoinRow {
             id: 0, uuid: "", description: "", type: "expense", amount_cents: 0, transaction_date: "", payment_method: "cash", category_name: "", category_color: "", account_name: "",
         }
         if r.type == "income" {
-            income += r.amount_cents
+            income_c += r.amount_cents
         } else if r.type == "expense" {
-            expense += r.amount_cents
+            expense_c += r.amount_cents
         }
     }
-    count = rows.len().to_i64()
-    let body: str = "{\"count\":$count,\"income\":$income,\"expense\":$expense,\"transactions\":["
+    let total_c: i64 = income_c - expense_c
+    let income_mad: str = cents_json(income_c)
+    let expense_mad: str = cents_json(expense_c)
+    let total_mad: str = cents_json(total_c)
+    let period_label: str = win.label.clone()
+    let date_json: str = if day_clicked { "\"$date\"" } else { "null" }
+    let body: str = "{\"meta\":{\"count\":$count,\"income\":$income_mad,\"expense\":$expense_mad,\"total\":$total_mad,\"date\":$date_json,\"period_label\":\"$period_label\",\"range\":\"$range_out\",\"from\":\"$since_d\",\"to\":\"$until_d\"},\"transactions\":["
     for i in 0..rows.len() {
         let r: TxJoinRow = rows.get(i) ?? TxJoinRow {
             id: 0, uuid: "", description: "", type: "expense", amount_cents: 0, transaction_date: "", payment_method: "cash", category_name: "", category_color: "", account_name: "",
         }
-        let desc: str = r.description
-        let cat: str = r.category_name
-        let acc: str = r.account_name
         let tdate: str = fmt_dmy(r.transaction_date)
         let ttime: str = fmt_hm(r.transaction_date)
-        let ttype: str = r.type
-        let amt: str = fmt_mad(r.amount_cents)
-        let color: str = r.category_color
+        let amt: str = cents_json(r.amount_cents)
+        let pmethod: str = r.payment_method
+        let rid: str = "${r.id}"
         if i > 0 {
             body.push(",")
         }
-        body.push("{\"description\":")
-        json_escape(mut body, desc)
-        body.push(",\"category\":")
-        json_escape(mut body, cat)
-        body.push(",\"category_color\":\"$color\",\"account\":")
-        json_escape(mut body, acc)
-        body.push(",\"date\":\"$tdate\",\"time\":\"$ttime\",\"type\":\"$ttype\",\"amount\":\"$amt\"}")
+        body.push("{\"id\":$rid,\"description\":\"")
+        json_escape(mut body, r.description)
+        body.push("\",\"type\":\"${r.type}\",\"account\":\"")
+        json_escape(mut body, r.account_name)
+        body.push("\",\"category\":\"")
+        json_escape(mut body, r.category_name)
+        body.push("\",\"category_color\":\"${r.category_color}\",\"date\":\"$tdate\",\"time\":\"$ttime\",\"payment_method\":\"$pmethod\",\"amount\":$amt}")
     }
     body.push("]}")
     json_response(200, body)
+}
+
+/// سنتيمات → رقم JSON بالدراهم بخانتين عشريتين (250.50).
+fn cents_json(c: i64) -> str {
+    let neg: bool = c < 0
+    let abs: i64 = if neg { -c } else { c }
+    let whole: i64 = abs / 100
+    let frac: i64 = abs % 100
+    let f10: i64 = frac / 10
+    let f1: i64 = frac % 10
+    let sign: str = if neg { "-" } else { "" }
+    "$sign$whole.$f10$f1"
 }

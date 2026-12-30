@@ -813,6 +813,7 @@ svg.chart text { font-family: "Share Tech Mono", monospace; }
 .drill-foot button {
   width: 100%; padding: 10px; border: 1px solid var(--dim); color: var(--green);
   background: var(--trace); font-family: "Rajdhani", sans-serif; font-weight: 700;
+  text-transform: uppercase; letter-spacing: 3px; font-size: .8rem;
   letter-spacing: 3px; font-size: .8rem; border-radius: 6px; transition: filter .15s;
 }
 .drill-foot button:hover { filter: brightness(1.25); }

@@ -1,0 +1,566 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf" content="326802540baef84a6d3659b51f8d9dbd4b155a325f65c60b6e932f237abc">
+<title>المساعد المالي الذكي — TrackFlow</title>
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<div class="shell">
+<aside class="side">
+<div class="side-head">
+<a class="brand" href="/dashboard"><svg width="30" height="30" viewBox="0 0 96 96" fill="none" style="color:var(--green);filter:drop-shadow(0 0 12px color-mix(in srgb, var(--green) 45%, transparent))"><g stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M26 70 L48 48 L70 70" opacity="0.35"/><path d="M26 52 L48 30 L70 52" opacity="0.7"/><path d="M38 30 L48 20 L58 30"/></g></svg><div class="t">TRACK<span class="hl">FLOW</span><small>// FINANCIAL OS</small></div></a>
+</div>
+<nav class="side-nav">
+<div class="side-group">الرئيسية</div>
+<a class="nav-item" href="/dashboard"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="6" height="8" rx="0.5"/><rect x="11" y="3" width="6" height="4" rx="0.5"/><rect x="11" y="9" width="6" height="8" rx="0.5"/><rect x="3" y="13" width="6" height="4" rx="0.5"/></svg><span class="nav-label">لوحة التحكم</span></a><a class="nav-item" href="/transactions"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5 2v16l2.5-1.5L10 18l2.5-1.5L15 18V2l-2.5 1.5L10 2 7.5 3.5 5 2z" stroke-linejoin="round"/><path d="M8 7h4M8 10.5h4" stroke-linecap="round"/></svg><span class="nav-label">المعاملات</span><span class="nav-badge">6</span></a><a class="nav-item" href="/transfers"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7h12l-3-3M17 13H5l3 3" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-label">التحويلات</span></a><a class="nav-item" href="/accounts"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="5" width="16" height="11" rx="1"/><path d="M2 8.5h16"/><circle cx="14.5" cy="12" r="1" fill="currentColor" stroke="none"/></svg><span class="nav-label">الحسابات</span><span class="nav-badge">1</span></a><div class="side-group">الإدارة المالية</div>
+<a class="nav-item" href="/analytics"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 17V9M8 17V4M13 17v-6M18 17V7" stroke-linecap="round"/></svg><span class="nav-label">التحليلات</span></a><a class="nav-item" href="/budgets"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="4" width="16" height="12" rx="1"/><path d="M2 8h16M5 12.5h4" stroke-linecap="round"/></svg><span class="nav-label">الميزانيات</span></a><a class="nav-item" href="/categories"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17.5 10.5l-7 7L3 10V3h7l7.5 7.5z" stroke-linejoin="round"/><circle cx="7" cy="7" r="1.2" fill="currentColor" stroke="none"/></svg><span class="nav-label">التصنيفات</span></a><a class="nav-item" href="/goals"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="10" r="4"/><circle cx="10" cy="10" r="1" fill="currentColor" stroke="none"/></svg><span class="nav-label">الأهداف المالية</span></a><a class="nav-item" href="/recurring"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 8a6.5 6.5 0 0 1 11.5-2M16 12a6.5 6.5 0 0 1-11.5 2" stroke-linecap="round"/><path d="M15.5 2.5v3.7h-3.7M4.5 17.5v-3.7h3.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-label">الالتزامات المتكررة</span></a><a class="nav-item" style="opacity:.45;cursor:default"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="7.5"/><path d="M10 6v4l2.5 2.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-label">سجل العمليات</span><span class="nav-badge soon">قريباً</span></a>
+<div class="side-group">الذكاء الاصطناعي</div>
+<a class="nav-item active" href="/agent"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="6" width="12" height="10" rx="1.5"/><path d="M10 3v3M8 2h4" stroke-linecap="round"/><circle cx="7.5" cy="10.5" r="1" fill="currentColor" stroke="none"/><circle cx="12.5" cy="10.5" r="1" fill="currentColor" stroke="none"/><path d="M7 13.5h6" stroke-linecap="round"/><path d="M3 11h1M16 11h1" stroke-linecap="round"/></svg><span class="nav-label">المساعد الذكي</span></a></nav>
+<div class="side-foot">
+<button type="button" class="foot-btn" title="المساعدة والدعم"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="7.5"/><path d="M8 8a2 2 0 1 1 2.8 1.8c-.6.3-.8.7-.8 1.4" stroke-linecap="round"/><circle cx="10" cy="13.8" r="0.9" fill="currentColor" stroke="none"/></svg><span class="ar">المساعدة والدعم</span></button>
+<div class="foot-user-wrap">
+<button type="button" class="foot-user" onclick="tfFootPop()">
+<div class="avatar">a</div>
+<div class="meta">
+<div class="n">analyticstest2</div>
+<div class="w"><span class="priv">12.902</span> MAD · حساب واحد</div>
+</div>
+</button>
+<div class="foot-pop" id="footPop" style="display:none">
+<div class="fp-snap">
+<div class="mono fp-ttl">// FINANCIAL SNAPSHOT</div>
+<div class="fp-grid">
+<div class="fp-cell"><div class="fp-lbl"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="6.5"/><path d="M10 6.8v6.4M12.6 8.2c-.5-.8-1.5-1.2-2.6-1.2-1.5 0-2.7.7-2.7 1.7s1.2 1.4 2.7 1.6c1.5.2 2.7.6 2.7 1.6s-1.2 1.7-2.7 1.7c-1.1 0-2.1-.4-2.6-1.2"/></svg><span class="ar">الثروة</span></div><div class="mono fp-val priv" style="color:var(--green)">12.902</div></div>
+<div class="fp-cell"><div class="fp-lbl"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="5" width="16" height="11" rx="1"/><path d="M2 8.5h16"/><circle cx="14.5" cy="12" r="1" fill="currentColor" stroke="none"/></svg><span class="ar">الحسابات</span></div><div class="mono fp-val" style="color:var(--t1)">1</div></div>
+</div>
+</div>
+<div class="fp-links">
+<a href="/profile"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="7" r="3.2"/><path d="M3.5 17c.8-3 3.4-4.5 6.5-4.5s5.7 1.5 6.5 4.5" stroke-linecap="round"/></svg><span class="ar">الملف الشخصي</span></a>
+<a href="/settings"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="2.8"/><path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M15.3 4.7l-1.6 1.6M6.3 13.7l-1.6 1.6" stroke-linecap="round"/></svg><span class="ar">الإعدادات</span></a>
+<form method="POST" action="/logout">
+<input type="hidden" name="_token" value="326802540baef84a6d3659b51f8d9dbd4b155a325f65c60b6e932f237abc">
+<button type="submit"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 3H5v14h7M8.5 10H17M14.5 6.5L18 10l-3.5 3.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="ar">تسجيل الخروج</span></button>
+</form>
+</div>
+</div>
+</div>
+<button type="button" class="foot-btn dim" onclick="tfToggleSidebar()"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 4l-6 6 6 6" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="mono">طي القائمة</span></button>
+</div>
+</aside>
+<main class="content">
+<div class="topbar">
+<button class="icon-btn tb-burger" onclick="tfToggleSidebar()" title="القائمة"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 5h14M3 10h14M3 15h14" stroke-linecap="round"/></svg></button>
+<div class="tb-search" onclick="tfPalette()"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="9" cy="9" r="5.5"/><path d="M13 13l4 4" stroke-linecap="round"/></svg><span>ابحث عن معاملة، حساب أو تقرير...</span><kbd>CTRL K</kbd></div>
+<div class="tb-actions">
+<div style="position:relative">
+<button class="icon-btn" onclick="tfBell()" title="التنبيهات"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 2.5a5 5 0 0 0-5 5c0 4-1.5 5.5-1.5 5.5h13s-1.5-1.5-1.5-5.5a5 5 0 0 0-5-5z" stroke-linejoin="round"/><path d="M8.5 15.5a1.7 1.7 0 0 0 3 0" stroke-linecap="round"/></svg><span class="dot" id="bellDot" style="display:none"></span></button>
+<div class="notif-pop" id="notifPop" style="display:none">
+<div class="np-head">
+<div style="display:flex;align-items:center;gap:8px"><span class="mono np-ttl">// الإشعارات</span><span class="mono np-new" id="npNew" style="display:none"></span></div>
+<button type="button" class="np-readall" onclick="tfReadAll()">قراءة الكل</button>
+</div>
+<div class="np-filters">
+<button type="button" class="np-tab on" id="npTabAll" onclick="tfNotifFilter('all')">الكل</button>
+<button type="button" class="np-tab" id="npTabUnread" onclick="tfNotifFilter('unread')">غير المقروء<span class="cnt" id="npUnreadCnt"></span></button>
+</div>
+<div id="notifList"></div>
+<div class="np-foot">
+<span class="mono" id="npCount">0 إشعار محفوظ</span>
+<span class="mono np-sync"><i></i>متزامن</span>
+<span class="mono">TRACKFLOW/NOTIF</span>
+</div>
+</div>
+</div>
+<button class="qa-btn" onclick="tfQuickAdd('tx')" title="تسجيل عملية سريعة"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 4v12M4 10h12" stroke-linecap="round"/></svg><span class="lbl">عملية سريعة</span></button>
+<button class="qa-btn cyan" onclick="tfQuickAdd('transfer')" title="تحويل بين حسابين"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7h12l-3-3M17 13H5l3 3" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">تحويل</span></button>
+<button class="icon-btn" onclick="tfToggleTheme()" title="تبديل الثيم"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M15.7 4.3l-1.4 1.4M5.7 14.3l-1.4 1.4" stroke-linecap="round"/></svg></button>
+<button class="icon-btn" onclick="tfTogglePrivacy()" data-privacy-btn title="إظهار/إخفاء المبالغ"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z" stroke-linejoin="round"/><circle cx="10" cy="10" r="2.5"/></svg></button>
+<button class="icon-btn" onclick="tfToggleSidebar()" title="تصغير الشريط"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 4l-6 6 6 6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+</div>
+</div>
+<div class="page">
+<div class="page-head"><div><div class="page-title">المساعد المالي الذكي</div><div class="page-sub">اسألني عن أموالك — أقرأ أرقامك الحقيقية قبل أي رأي</div></div><div style="display:flex;gap:10px;flex-wrap:wrap"></div></div><div class="card" style="padding:0;overflow:hidden;margin-bottom:14px">
+<div style="height:2px;background:linear-gradient(to right, var(--green), var(--cyan), var(--green))"></div>
+<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px">
+<div style="display:flex;align-items:center;gap:12px">
+<div style="width:40px;height:40px;display:flex;align-items:center;justify-content:center;border:1px solid rgba(0,230,118,.35);background:rgba(0,230,118,.08);color:var(--green);box-shadow:0 0 16px rgba(0,230,118,.2)"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="6" width="12" height="10" rx="1.5"/><path d="M10 3v3M8 2h4" stroke-linecap="round"/><circle cx="7.5" cy="10.5" r="1" fill="currentColor" stroke="none"/><circle cx="12.5" cy="10.5" r="1" fill="currentColor" stroke="none"/><path d="M7 13.5h6" stroke-linecap="round"/><path d="M3 11h1M16 11h1" stroke-linecap="round"/></svg></div>
+<div>
+<div class="ar" style="font-weight:700;font-size:1.05rem">المساعد المالي الذكي</div>
+<div class="mono" style="font-size:.58rem;letter-spacing:2px;color:var(--t4);margin-top:2px">// AI AGENT // <span style="color:var(--green)">GEMINI CONNECTED</span></div>
+</div>
+</div>
+<form method="post" action="/agent">
+<input type="hidden" name="_token" value="326802540baef84a6d3659b51f8d9dbd4b155a325f65c60b6e932f237abc">
+<button class="btn btn-primary btn-sm" type="submit">+ محادثة جديدة</button>
+</form>
+</div>
+</div>
+<div class="grid agent-grid">
+<div class="card agent-side" style="padding:0">
+<div style="border-bottom:1px solid var(--b);padding:8px">
+<div style="display:flex;gap:8px;align-items:center;border:1px solid var(--b);background:var(--card2);padding:6px 8px">
+<span style="color:var(--t4)">🔍</span>
+<input id="convSearch" type="text" placeholder="ابحث في محادثاتك..." class="ar" style="flex:1;background:transparent;border:none;outline:none;color:var(--t1);font-size:.68rem">
+</div>
+</div>
+<div class="mono" style="display:flex;justify-content:space-between;border-bottom:1px solid var(--b);padding:6px 12px;font-size:.55rem;letter-spacing:2px;color:var(--t4)"><span>// CONVERSATIONS</span><span>2</span></div>
+<div id="convList" style="max-height:52vh;overflow-y:auto">
+<div data-conv="أضف مصروف قهوة بـ 18 درهم من حسابي الرئيسي اليوم 21:28" class="conv-item " style="position:relative">
+<a class="conv-link" href="/agent/d75c13f5-17a9-4500-8092-91f694667d7e" style="display:block;padding:10px 16px 10px 12px">
+<div style="display:flex;justify-content:space-between;gap:8px"><span class="ar" style="font-size:.7rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">أضف مصروف قهوة بـ 18 درهم من حسابي الرئيسي اليوم</span><span class="mono" style="font-size:.5rem;color:var(--t4)">21:28</span></div>
+<div class="ar" style="margin-top:4px;display:flex;gap:4px;font-size:.6rem;color:var(--t4);overflow:hidden"><span>→</span><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">مرحباً! أنا مساعدك المالي الذكي في TrackFl</span></div>
+</a>
+<form method="post" action="/agent/d75c13f5-17a9-4500-8092-91f694667d7e/delete" style="position:absolute;top:8px;left:8px" data-confirm="حذف المحادثة نهائياً؟">
+<input type="hidden" name="_token" value="326802540baef84a6d3659b51f8d9dbd4b155a325f65c60b6e932f237abc">
+<button class="btn-icon danger" type="submit" title="حذف">🗑</button>
+</form>
+</div>
+<div data-conv="كم صرفت هذا الشهر؟ 22:57" class="conv-item active" style="position:relative">
+<span style="position:absolute;top:0;bottom:0;right:0;width:2px;background:var(--green);box-shadow:0 0 8px var(--green)"></span>
+<a class="conv-link" href="/agent/02ae0dd3-fa64-42cf-9726-a6d0e0de7043" style="display:block;padding:10px 16px 10px 12px">
+<div style="display:flex;justify-content:space-between;gap:8px"><span class="ar" style="font-size:.7rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">كم صرفت هذا الشهر؟</span><span class="mono" style="font-size:.5rem;color:var(--t4)">22:57</span></div>
+<div class="ar" style="margin-top:4px;display:flex;gap:4px;font-size:.6rem;color:var(--t4);overflow:hidden"><span>→</span><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">❌ تم إلغاء الإجراء بناءً على طلبك.</span></div>
+</a>
+<form method="post" action="/agent/02ae0dd3-fa64-42cf-9726-a6d0e0de7043/delete" style="position:absolute;top:8px;left:8px" data-confirm="حذف المحادثة نهائياً؟">
+<input type="hidden" name="_token" value="326802540baef84a6d3659b51f8d9dbd4b155a325f65c60b6e932f237abc">
+<button class="btn-icon danger" type="submit" title="حذف">🗑</button>
+</form>
+</div>
+</div>
+</div>
+<div class="card agent-chat" style="padding:0;display:flex;flex-direction:column">
+<div class="agent-msgs" id="agentMsgs" style="height:58vh;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:16px">
+<div style="display:flex;align-items:center;gap:12px;margin:2px 0"><span style="flex:1;height:1px;background:linear-gradient(to left, transparent, var(--b), transparent)"></span><span class="mono" style="border:1px solid var(--b);padding:2px 8px;font-size:.55rem;letter-spacing:1px;color:var(--t4);background:var(--card2)">الثلاثاء 29 دجنبر</span><span style="flex:1;height:1px;background:linear-gradient(to right, transparent, var(--b), transparent)"></span></div>
+<div class="msg-row" style="display:flex;gap:12px;flex-shrink:0;flex-direction:row">
+<div style="width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid var(--green)55;background:var(--green)12;color:var(--green);box-shadow:0 0 10px var(--green)22;flex-shrink:0">🤖</div>
+<div style="display:flex;flex-direction:column;gap:4px;min-width:0;max-width:82%;">
+<div style="display:flex;align-items:center;gap:8px"><span class="mono" style="font-size:.55rem;letter-spacing:1.5px;color:var(--green)">TRACKFLOW AI</span><span class="mono" style="font-size:.52rem;color:var(--t4)">22:51</span></div>
+<div class="msg-body md" style="border:1px solid var(--b);background:var(--card2);border-right:2px solid rgba(0,230,118,.4);padding:12px 16px;width:100%;border-radius:0"><p>مرحباً! أنا مساعدك المالي الذكي في TrackFlow. 🤖</p>
+<p>يمكنني مساعدتك في:
+• 💰 تحليل مصاريفك ودخلك
+• 📊 متابعة ميزانياتك
+• ➕ إضافة معاملات (بموافقتك)
+• 🏷️ اقتراح تصنيفات ذكية
+• 📈 توقعات مالية مخصصة</p>
+<p>ماذا تريد أن تعرف عن أموالك اليوم؟</p>
+</div>
+<button type="button" class="copy-btn mono" data-copy="مرحباً! أنا مساعدك المالي الذكي في TrackFlow. 🤖
+
+يمكنني مساعدتك في:
+• 💰 تحليل مصاريفك ودخلك
+• 📊 متابعة ميزانياتك
+• ➕ إضافة معاملات (بموافقتك)
+• 🏷️ اقتراح تصنيفات ذكية
+• 📈 توقعات مالية مخصصة
+
+ماذا تريد أن تعرف عن أموالك اليوم؟" style="border:1px solid var(--b);background:var(--card);color:var(--t4);font-size:.52rem;padding:2px 6px">نسخ</button>
+</div>
+</div>
+<div class="msg-row" style="display:flex;gap:12px;flex-shrink:0;flex-direction:row-reverse">
+<div style="width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid var(--cyan)55;background:var(--cyan)12;color:var(--cyan);box-shadow:0 0 10px var(--cyan)22;flex-shrink:0">👤</div>
+<div style="display:flex;flex-direction:column;gap:4px;min-width:0;max-width:82%;align-items:flex-end">
+<div style="display:flex;align-items:center;gap:8px"><span class="mono" style="font-size:.55rem;letter-spacing:1.5px;color:var(--cyan)">أنت</span><span class="mono" style="font-size:.52rem;color:var(--t4)">22:51</span></div>
+<div class="msg-body md" style="border:1px solid rgba(0,212,255,.25);background:linear-gradient(135deg, rgba(0,212,255,.08), rgba(0,212,255,.03));border-left:2px solid rgba(0,212,255,.4);padding:12px 16px;width:100%;border-radius:0"><p class="ar" style="white-space:pre-wrap;font-size:.8rem;line-height:1.9">كم صرفت هذا الشهر؟</p></div>
+</div>
+</div>
+<div class="msg-row" style="display:flex;gap:12px;flex-shrink:0;flex-direction:row">
+<div style="width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid var(--green)55;background:var(--green)12;color:var(--green);box-shadow:0 0 10px var(--green)22;flex-shrink:0">🤖</div>
+<div style="display:flex;flex-direction:column;gap:4px;min-width:0;max-width:82%;">
+<div style="display:flex;align-items:center;gap:8px"><span class="mono" style="font-size:.55rem;letter-spacing:1.5px;color:var(--green)">TRACKFLOW AI</span><span class="mono" style="font-size:.52rem;color:var(--t4)">22:51</span></div>
+<div class="msg-body md" style="border:1px solid var(--b);background:var(--card2);border-right:2px solid rgba(0,230,118,.4);padding:12px 16px;width:100%;border-radius:0"></div>
+<button type="button" class="copy-btn mono" data-copy="" style="border:1px solid var(--b);background:var(--card);color:var(--t4);font-size:.52rem;padding:2px 6px">نسخ</button>
+</div>
+</div>
+<div class="msg-row" style="display:flex;gap:12px;flex-shrink:0;flex-direction:row-reverse">
+<div style="width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid var(--cyan)55;background:var(--cyan)12;color:var(--cyan);box-shadow:0 0 10px var(--cyan)22;flex-shrink:0">👤</div>
+<div style="display:flex;flex-direction:column;gap:4px;min-width:0;max-width:82%;align-items:flex-end">
+<div style="display:flex;align-items:center;gap:8px"><span class="mono" style="font-size:.55rem;letter-spacing:1.5px;color:var(--cyan)">أنت</span><span class="mono" style="font-size:.52rem;color:var(--t4)">22:53</span></div>
+<div class="msg-body md" style="border:1px solid rgba(0,212,255,.25);background:linear-gradient(135deg, rgba(0,212,255,.08), rgba(0,212,255,.03));border-left:2px solid rgba(0,212,255,.4);padding:12px 16px;width:100%;border-radius:0"><p class="ar" style="white-space:pre-wrap;font-size:.8rem;line-height:1.9">كم صرفت هذا الشهر؟</p></div>
+</div>
+</div>
+<div class="msg-row" style="display:flex;gap:12px;flex-shrink:0;flex-direction:row">
+<div style="width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid var(--green)55;background:var(--green)12;color:var(--green);box-shadow:0 0 10px var(--green)22;flex-shrink:0">🤖</div>
+<div style="display:flex;flex-direction:column;gap:4px;min-width:0;max-width:82%;">
+<div style="display:flex;align-items:center;gap:8px"><span class="mono" style="font-size:.55rem;letter-spacing:1.5px;color:var(--green)">TRACKFLOW AI</span><span class="mono" style="font-size:.52rem;color:var(--t4)">22:53</span></div>
+<div class="msg-body md" style="border:1px solid var(--b);background:var(--card2);border-right:2px solid rgba(0,230,118,.4);padding:12px 16px;width:100%;border-radius:0"><p>⚠️ حدث خطأ أثناء معالجة طلبك. حاول مرة أخرى.</p>
+</div>
+<details style="border:1px solid var(--b);background:var(--card);border-radius:0">
+<summary class="mono" style="padding:4px 10px;font-size:.55rem;letter-spacing:1px;color:var(--t4);cursor:pointer">1 TOOL <span style="color:var(--cyan)">⚡</span> <span class="mono" style="border:1px solid rgba(0,212,255,.25);color:var(--cyan);background:rgba(0,212,255,.05);padding:1px 6px;font-size:.55rem">get_financial_summary</span></summary>
+<pre class="mono" style="max-height:180px;overflow:auto;white-space:pre-wrap;border-top:1px solid var(--b);padding:8px 10px;font-size:.58rem;color:var(--t3)">[
+  {
+    &quot;name&quot;: &quot;get_financial_summary&quot;,
+    &quot;arguments&quot;: {
+      &quot;range&quot;: &quot;month&quot;
+    },
+    &quot;result&quot;: {
+      &quot;period_label&quot;: &quot;آخر 30 يوماً&quot;,
+      &quot;period_from&quot;: &quot;2026-11-30&quot;,
+      &quot;period_to&quot;: &quot;2026-12-29&quot;,
+      &quot;income&quot;: 8000.0,
+      &quot;expense&quot;: 225.5,
+      &quot;net&quot;: 7774.5,
+      &quot;transaction_count&quot;: 5,
+      &quot;savings_rate&quot;: 97,
+      &quot;avg_daily_expense&quot;: 7.51,
+      &quot;top_category&quot;: {
+        &quot;name&quot;: &quot;قوت ومونة&quot;,
+        &quot;total&quot;: 120.0
+      },
+      &quot;currency&quot;: &quot;MAD&quot;
+    }
+  }
+]</pre>
+</details>
+<button type="button" class="copy-btn mono" data-copy="⚠️ حدث خطأ أثناء معالجة طلبك. حاول مرة أخرى." style="border:1px solid var(--b);background:var(--card);color:var(--t4);font-size:.52rem;padding:2px 6px">نسخ</button>
+</div>
+</div>
+<div class="msg-row" style="display:flex;gap:12px;flex-shrink:0;flex-direction:row-reverse">
+<div style="width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid var(--cyan)55;background:var(--cyan)12;color:var(--cyan);box-shadow:0 0 10px var(--cyan)22;flex-shrink:0">👤</div>
+<div style="display:flex;flex-direction:column;gap:4px;min-width:0;max-width:82%;align-items:flex-end">
+<div style="display:flex;align-items:center;gap:8px"><span class="mono" style="font-size:.55rem;letter-spacing:1.5px;color:var(--cyan)">أنت</span><span class="mono" style="font-size:.52rem;color:var(--t4)">22:53</span></div>
+<div class="msg-body md" style="border:1px solid rgba(0,212,255,.25);background:linear-gradient(135deg, rgba(0,212,255,.08), rgba(0,212,255,.03));border-left:2px solid rgba(0,212,255,.4);padding:12px 16px;width:100%;border-radius:0"><p class="ar" style="white-space:pre-wrap;font-size:.8rem;line-height:1.9">حلل لي وضعي</p></div>
+</div>
+</div>
+<div class="msg-row" style="display:flex;gap:12px;flex-shrink:0;flex-direction:row">
+<div style="width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid var(--green)55;background:var(--green)12;color:var(--green);box-shadow:0 0 10px var(--green)22;flex-shrink:0">🤖</div>
+<div style="display:flex;flex-direction:column;gap:4px;min-width:0;max-width:82%;">
+<div style="display:flex;align-items:center;gap:8px"><span class="mono" style="font-size:.55rem;letter-spacing:1.5px;color:var(--green)">TRACKFLOW AI</span><span class="mono" style="font-size:.52rem;color:var(--t4)">22:53</span></div>
+<div class="msg-body md" style="border:1px solid var(--b);background:var(--card2);border-right:2px solid rgba(0,230,118,.4);padding:12px 16px;width:100%;border-radius:0"><p>⚠️ حدث خطأ أثناء معالجة طلبك. حاول مرة أخرى.</p>
+</div>
+<details style="border:1px solid var(--b);background:var(--card);border-radius:0">
+<summary class="mono" style="padding:4px 10px;font-size:.55rem;letter-spacing:1px;color:var(--t4);cursor:pointer">1 TOOL <span style="color:var(--cyan)">⚡</span> <span class="mono" style="border:1px solid rgba(0,212,255,.25);color:var(--cyan);background:rgba(0,212,255,.05);padding:1px 6px;font-size:.55rem">get_financial_summary</span></summary>
+<pre class="mono" style="max-height:180px;overflow:auto;white-space:pre-wrap;border-top:1px solid var(--b);padding:8px 10px;font-size:.58rem;color:var(--t3)">[
+  {
+    &quot;name&quot;: &quot;get_financial_summary&quot;,
+    &quot;arguments&quot;: {
+      &quot;range&quot;: &quot;month&quot;
+    },
+    &quot;result&quot;: {
+      &quot;period_label&quot;: &quot;آخر 30 يوماً&quot;,
+      &quot;period_from&quot;: &quot;2026-11-30&quot;,
+      &quot;period_to&quot;: &quot;2026-12-29&quot;,
+      &quot;income&quot;: 8000.0,
+      &quot;expense&quot;: 225.5,
+      &quot;net&quot;: 7774.5,
+      &quot;transaction_count&quot;: 5,
+      &quot;savings_rate&quot;: 97,
+      &quot;avg_daily_expense&quot;: 7.51,
+      &quot;top_category&quot;: {
+        &quot;name&quot;: &quot;قوت ومونة&quot;,
+        &quot;total&quot;: 120.0
+      },
+      &quot;currency&quot;: &quot;MAD&quot;
+    }
+  }
+]</pre>
+</details>
+<button type="button" class="copy-btn mono" data-copy="⚠️ حدث خطأ أثناء معالجة طلبك. حاول مرة أخرى." style="border:1px solid var(--b);background:var(--card);color:var(--t4);font-size:.52rem;padding:2px 6px">نسخ</button>
+</div>
+</div>
+<div class="msg-row" style="display:flex;gap:12px;flex-shrink:0;flex-direction:row-reverse">
+<div style="width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid var(--cyan)55;background:var(--cyan)12;color:var(--cyan);box-shadow:0 0 10px var(--cyan)22;flex-shrink:0">👤</div>
+<div style="display:flex;flex-direction:column;gap:4px;min-width:0;max-width:82%;align-items:flex-end">
+<div style="display:flex;align-items:center;gap:8px"><span class="mono" style="font-size:.55rem;letter-spacing:1.5px;color:var(--cyan)">أنت</span><span class="mono" style="font-size:.52rem;color:var(--t4)">22:55</span></div>
+<div class="msg-body md" style="border:1px solid rgba(0,212,255,.25);background:linear-gradient(135deg, rgba(0,212,255,.08), rgba(0,212,255,.03));border-left:2px solid rgba(0,212,255,.4);padding:12px 16px;width:100%;border-radius:0"><p class="ar" style="white-space:pre-wrap;font-size:.8rem;line-height:1.9">كم صرفت هذا الشهر؟</p></div>
+</div>
+</div>
+<div class="msg-row" style="display:flex;gap:12px;flex-shrink:0;flex-direction:row">
+<div style="width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid var(--green)55;background:var(--green)12;color:var(--green);box-shadow:0 0 10px var(--green)22;flex-shrink:0">🤖</div>
+<div style="display:flex;flex-direction:column;gap:4px;min-width:0;max-width:82%;">
+<div style="display:flex;align-items:center;gap:8px"><span class="mono" style="font-size:.55rem;letter-spacing:1.5px;color:var(--green)">TRACKFLOW AI</span><span class="mono" style="font-size:.52rem;color:var(--t4)">22:55</span></div>
+<div class="msg-body md" style="border:1px solid var(--b);background:var(--card2);border-right:2px solid rgba(0,230,118,.4);padding:12px 16px;width:100%;border-radius:0"><p>⚠️ حدث خطأ أثناء معالجة طلبك. حاول مرة أخرى.</p>
+</div>
+<details style="border:1px solid var(--b);background:var(--card);border-radius:0">
+<summary class="mono" style="padding:4px 10px;font-size:.55rem;letter-spacing:1px;color:var(--t4);cursor:pointer">1 TOOL <span style="color:var(--cyan)">⚡</span> <span class="mono" style="border:1px solid rgba(0,212,255,.25);color:var(--cyan);background:rgba(0,212,255,.05);padding:1px 6px;font-size:.55rem">get_financial_summary</span></summary>
+<pre class="mono" style="max-height:180px;overflow:auto;white-space:pre-wrap;border-top:1px solid var(--b);padding:8px 10px;font-size:.58rem;color:var(--t3)">[
+  {
+    &quot;name&quot;: &quot;get_financial_summary&quot;,
+    &quot;arguments&quot;: {
+      &quot;range&quot;: &quot;month&quot;
+    },
+    &quot;result&quot;: {
+      &quot;period_label&quot;: &quot;هذا الشهر&quot;,
+      &quot;period_from&quot;: &quot;2026-12-01&quot;,
+      &quot;period_to&quot;: &quot;2026-12-31&quot;,
+      &quot;income&quot;: 8000.0,
+      &quot;expense&quot;: 225.5,
+      &quot;net&quot;: 7774.5,
+      &quot;transaction_count&quot;: 5,
+      &quot;savings_rate&quot;: 97,
+      &quot;avg_daily_expense&quot;: 7.27,
+      &quot;top_category&quot;: {
+        &quot;name&quot;: &quot;قوت ومونة&quot;,
+        &quot;total&quot;: 120.0
+      },
+      &quot;currency&quot;: &quot;MAD&quot;
+    }
+  }
+]</pre>
+</details>
+<button type="button" class="copy-btn mono" data-copy="⚠️ حدث خطأ أثناء معالجة طلبك. حاول مرة أخرى." style="border:1px solid var(--b);background:var(--card);color:var(--t4);font-size:.52rem;padding:2px 6px">نسخ</button>
+</div>
+</div>
+<div class="msg-row" style="display:flex;gap:12px;flex-shrink:0;flex-direction:row-reverse">
+<div style="width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid var(--cyan)55;background:var(--cyan)12;color:var(--cyan);box-shadow:0 0 10px var(--cyan)22;flex-shrink:0">👤</div>
+<div style="display:flex;flex-direction:column;gap:4px;min-width:0;max-width:82%;align-items:flex-end">
+<div style="display:flex;align-items:center;gap:8px"><span class="mono" style="font-size:.55rem;letter-spacing:1.5px;color:var(--cyan)">أنت</span><span class="mono" style="font-size:.52rem;color:var(--t4)">22:56</span></div>
+<div class="msg-body md" style="border:1px solid rgba(0,212,255,.25);background:linear-gradient(135deg, rgba(0,212,255,.08), rgba(0,212,255,.03));border-left:2px solid rgba(0,212,255,.4);padding:12px 16px;width:100%;border-radius:0"><p class="ar" style="white-space:pre-wrap;font-size:.8rem;line-height:1.9">كم صرفت هذا الشهر؟</p></div>
+</div>
+</div>
+<div class="msg-row" style="display:flex;gap:12px;flex-shrink:0;flex-direction:row">
+<div style="width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid var(--green)55;background:var(--green)12;color:var(--green);box-shadow:0 0 10px var(--green)22;flex-shrink:0">🤖</div>
+<div style="display:flex;flex-direction:column;gap:4px;min-width:0;max-width:82%;">
+<div style="display:flex;align-items:center;gap:8px"><span class="mono" style="font-size:.55rem;letter-spacing:1.5px;color:var(--green)">TRACKFLOW AI</span><span class="mono" style="font-size:.52rem;color:var(--t4)">22:56</span></div>
+<div class="msg-body md" style="border:1px solid var(--b);background:var(--card2);border-right:2px solid rgba(0,230,118,.4);padding:12px 16px;width:100%;border-radius:0"><p>ملخص شهر: الدخل 8000.0 د.م. والمصروف 225.5 د.م. والصافي 7774.5 د.م.</p>
+</div>
+<details style="border:1px solid var(--b);background:var(--card);border-radius:0">
+<summary class="mono" style="padding:4px 10px;font-size:.55rem;letter-spacing:1px;color:var(--t4);cursor:pointer">1 TOOL <span style="color:var(--cyan)">⚡</span> <span class="mono" style="border:1px solid rgba(0,212,255,.25);color:var(--cyan);background:rgba(0,212,255,.05);padding:1px 6px;font-size:.55rem">get_financial_summary</span></summary>
+<pre class="mono" style="max-height:180px;overflow:auto;white-space:pre-wrap;border-top:1px solid var(--b);padding:8px 10px;font-size:.58rem;color:var(--t3)">[
+  {
+    &quot;name&quot;: &quot;get_financial_summary&quot;,
+    &quot;arguments&quot;: {
+      &quot;range&quot;: &quot;month&quot;
+    },
+    &quot;result&quot;: {
+      &quot;period_label&quot;: &quot;هذا الشهر&quot;,
+      &quot;period_from&quot;: &quot;2026-12-01&quot;,
+      &quot;period_to&quot;: &quot;2026-12-31&quot;,
+      &quot;income&quot;: 8000.0,
+      &quot;expense&quot;: 225.5,
+      &quot;net&quot;: 7774.5,
+      &quot;transaction_count&quot;: 5,
+      &quot;savings_rate&quot;: 97,
+      &quot;avg_daily_expense&quot;: 7.27,
+      &quot;top_category&quot;: {
+        &quot;name&quot;: &quot;قوت ومونة&quot;,
+        &quot;total&quot;: 120.0
+      },
+      &quot;currency&quot;: &quot;MAD&quot;
+    }
+  }
+]</pre>
+</details>
+<button type="button" class="copy-btn mono" data-copy="ملخص شهر: الدخل 8000.0 د.م. والمصروف 225.5 د.م. والصافي 7774.5 د.م." style="border:1px solid var(--b);background:var(--card);color:var(--t4);font-size:.52rem;padding:2px 6px">نسخ</button>
+</div>
+</div>
+<div class="msg-row" style="display:flex;gap:12px;flex-shrink:0;flex-direction:row-reverse">
+<div style="width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid var(--cyan)55;background:var(--cyan)12;color:var(--cyan);box-shadow:0 0 10px var(--cyan)22;flex-shrink:0">👤</div>
+<div style="display:flex;flex-direction:column;gap:4px;min-width:0;max-width:82%;align-items:flex-end">
+<div style="display:flex;align-items:center;gap:8px"><span class="mono" style="font-size:.55rem;letter-spacing:1.5px;color:var(--cyan)">أنت</span><span class="mono" style="font-size:.52rem;color:var(--t4)">22:57</span></div>
+<div class="msg-body md" style="border:1px solid rgba(0,212,255,.25);background:linear-gradient(135deg, rgba(0,212,255,.08), rgba(0,212,255,.03));border-left:2px solid rgba(0,212,255,.4);padding:12px 16px;width:100%;border-radius:0"><p class="ar" style="white-space:pre-wrap;font-size:.8rem;line-height:1.9">أضف مصروف قهوة بـ 25 درهم</p></div>
+</div>
+</div>
+<div class="msg-row" style="display:flex;gap:12px;flex-shrink:0;flex-direction:row">
+<div style="width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid var(--green)55;background:var(--green)12;color:var(--green);box-shadow:0 0 10px var(--green)22;flex-shrink:0">🤖</div>
+<div style="display:flex;flex-direction:column;gap:4px;min-width:0;max-width:82%;">
+<div style="display:flex;align-items:center;gap:8px"><span class="mono" style="font-size:.55rem;letter-spacing:1.5px;color:var(--green)">TRACKFLOW AI</span><span class="mono" style="font-size:.52rem;color:var(--t4)">22:57</span></div>
+<div class="msg-body md" style="border:1px solid var(--b);background:var(--card2);border-right:2px solid rgba(0,230,118,.4);padding:12px 16px;width:100%;border-radius:0"><p>أعددت خطة عمل لإضافة مصروف القهوة (25 د.م.) — راجع بطاقة التأكيد أدناه.</p>
+</div>
+<details style="border:1px solid var(--b);background:var(--card);border-radius:0">
+<summary class="mono" style="padding:4px 10px;font-size:.55rem;letter-spacing:1px;color:var(--t4);cursor:pointer">1 TOOL <span style="color:var(--cyan)">⚡</span> <span class="mono" style="border:1px solid rgba(0,212,255,.25);color:var(--cyan);background:rgba(0,212,255,.05);padding:1px 6px;font-size:.55rem">propose_action</span></summary>
+<pre class="mono" style="max-height:180px;overflow:auto;white-space:pre-wrap;border-top:1px solid var(--b);padding:8px 10px;font-size:.58rem;color:var(--t3)">[
+  {
+    &quot;name&quot;: &quot;propose_action&quot;,
+    &quot;arguments&quot;: {
+      &quot;action_type&quot;: &quot;create_transaction&quot;,
+      &quot;payload&quot;: {
+        &quot;account_id&quot;: 2,
+        &quot;category_id&quot;: 1,
+        &quot;type&quot;: &quot;expense&quot;,
+        &quot;amount&quot;: 25,
+        &quot;description&quot;: &quot;قهوة&quot;,
+        &quot;transaction_date&quot;: &quot;2026-12-30&quot;,
+        &quot;payment_method&quot;: &quot;cash&quot;,
+        &quot;notes&quot;: &quot;أضيف عبر الوكيل الذكي&quot;
+      },
+      &quot;reason&quot;: &quot;طلبت إضافة المصروف&quot;
+    },
+    &quot;result&quot;: {
+      &quot;status&quot;: &quot;awaiting_user_confirmation&quot;,
+      &quot;token&quot;: &quot;80834377-c8b1-4db4-99bd-757fde7047fc&quot;,
+      &quot;impact_analysis&quot;: {
+        &quot;account&quot;: {
+          &quot;name&quot;: &quot;حساب رئيسي&quot;,
+          &quot;balance_before&quot;: 12774.5,
+          &quot;balance_after&quot;: 12749.5,
+          &quot;sufficient&quot;: true
+        },
+        &quot;category&quot;: {
+          &quot;name&quot;: &quot;قوت ومونة&quot;,
+          &quot;icon&quot;: &quot;cart&quot;,
+          &quot;color_hex&quot;: &quot;#00e676&quot;
+        },
+        &quot;budget&quot;: null,
+        &quot;transaction&quot;: {
+          &quot;type&quot;: &quot;expense&quot;,
+          &quot;amount&quot;: 25.0,
+          &quot;date&quot;: &quot;2026-12-30&quot;
+        }
+      },
+      &quot;note&quot;: &quot;لم يُنفَّذ شيء. اشرح الأثر للمستخدم واطلب تأكيده عبر أزرار الواجهة.&quot;
+    }
+  }
+]</pre>
+</details>
+<button type="button" class="copy-btn mono" data-copy="أعددت خطة عمل لإضافة مصروف القهوة (25 د.م.) — راجع بطاقة التأكيد أدناه." style="border:1px solid var(--b);background:var(--card);color:var(--t4);font-size:.52rem;padding:2px 6px">نسخ</button>
+</div>
+</div>
+<div class="msg-row" style="display:flex;gap:12px;flex-shrink:0;flex-direction:row">
+<div style="width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid var(--green)55;background:var(--green)12;color:var(--green);box-shadow:0 0 10px var(--green)22;flex-shrink:0">🤖</div>
+<div style="display:flex;flex-direction:column;gap:4px;min-width:0;max-width:82%;">
+<div style="display:flex;align-items:center;gap:8px"><span class="mono" style="font-size:.55rem;letter-spacing:1.5px;color:var(--green)">TRACKFLOW AI</span><span class="mono" style="font-size:.52rem;color:var(--t4)">22:57</span></div>
+<div class="msg-body md" style="border:1px solid var(--b);background:var(--card2);border-right:2px solid rgba(0,230,118,.4);padding:12px 16px;width:100%;border-radius:0"><p>✅ تم إنشاء المعاملة بنجاح. الرصيد الجديد لـ «حساب رئيسي»: 12,749.50 د.م.</p>
+</div>
+<button type="button" class="copy-btn mono" data-copy="✅ تم إنشاء المعاملة بنجاح. الرصيد الجديد لـ «حساب رئيسي»: 12,749.50 د.م." style="border:1px solid var(--b);background:var(--card);color:var(--t4);font-size:.52rem;padding:2px 6px">نسخ</button>
+</div>
+</div>
+<div class="msg-row" style="display:flex;gap:12px;flex-shrink:0;flex-direction:row-reverse">
+<div style="width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid var(--cyan)55;background:var(--cyan)12;color:var(--cyan);box-shadow:0 0 10px var(--cyan)22;flex-shrink:0">👤</div>
+<div style="display:flex;flex-direction:column;gap:4px;min-width:0;max-width:82%;align-items:flex-end">
+<div style="display:flex;align-items:center;gap:8px"><span class="mono" style="font-size:.55rem;letter-spacing:1.5px;color:var(--cyan)">أنت</span><span class="mono" style="font-size:.52rem;color:var(--t4)">22:57</span></div>
+<div class="msg-body md" style="border:1px solid rgba(0,212,255,.25);background:linear-gradient(135deg, rgba(0,212,255,.08), rgba(0,212,255,.03));border-left:2px solid rgba(0,212,255,.4);padding:12px 16px;width:100%;border-radius:0"><p class="ar" style="white-space:pre-wrap;font-size:.8rem;line-height:1.9">أضف مصروف قهوة بـ 25 درهم</p></div>
+</div>
+</div>
+<div class="msg-row" style="display:flex;gap:12px;flex-shrink:0;flex-direction:row">
+<div style="width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid var(--green)55;background:var(--green)12;color:var(--green);box-shadow:0 0 10px var(--green)22;flex-shrink:0">🤖</div>
+<div style="display:flex;flex-direction:column;gap:4px;min-width:0;max-width:82%;">
+<div style="display:flex;align-items:center;gap:8px"><span class="mono" style="font-size:.55rem;letter-spacing:1.5px;color:var(--green)">TRACKFLOW AI</span><span class="mono" style="font-size:.52rem;color:var(--t4)">22:57</span></div>
+<div class="msg-body md" style="border:1px solid var(--b);background:var(--card2);border-right:2px solid rgba(0,230,118,.4);padding:12px 16px;width:100%;border-radius:0"><p>أعددت خطة عمل لإضافة مصروف القهوة (25 د.م.) — راجع بطاقة التأكيد أدناه.</p>
+</div>
+<details style="border:1px solid var(--b);background:var(--card);border-radius:0">
+<summary class="mono" style="padding:4px 10px;font-size:.55rem;letter-spacing:1px;color:var(--t4);cursor:pointer">1 TOOL <span style="color:var(--cyan)">⚡</span> <span class="mono" style="border:1px solid rgba(0,212,255,.25);color:var(--cyan);background:rgba(0,212,255,.05);padding:1px 6px;font-size:.55rem">propose_action</span></summary>
+<pre class="mono" style="max-height:180px;overflow:auto;white-space:pre-wrap;border-top:1px solid var(--b);padding:8px 10px;font-size:.58rem;color:var(--t3)">[
+  {
+    &quot;name&quot;: &quot;propose_action&quot;,
+    &quot;arguments&quot;: {
+      &quot;action_type&quot;: &quot;create_transaction&quot;,
+      &quot;payload&quot;: {
+        &quot;account_id&quot;: 2,
+        &quot;category_id&quot;: 1,
+        &quot;type&quot;: &quot;expense&quot;,
+        &quot;amount&quot;: 25,
+        &quot;description&quot;: &quot;قهوة&quot;,
+        &quot;transaction_date&quot;: &quot;2026-12-30&quot;,
+        &quot;payment_method&quot;: &quot;cash&quot;,
+        &quot;notes&quot;: &quot;أضيف عبر الوكيل الذكي&quot;
+      },
+      &quot;reason&quot;: &quot;طلبت إضافة المصروف&quot;
+    },
+    &quot;result&quot;: {
+      &quot;status&quot;: &quot;awaiting_user_confirmation&quot;,
+      &quot;token&quot;: &quot;22f4ac3e-5491-47d4-a7bd-51c311af8681&quot;,
+      &quot;impact_analysis&quot;: {
+        &quot;account&quot;: {
+          &quot;name&quot;: &quot;حساب رئيسي&quot;,
+          &quot;balance_before&quot;: 12749.5,
+          &quot;balance_after&quot;: 12724.5,
+          &quot;sufficient&quot;: true
+        },
+        &quot;category&quot;: {
+          &quot;name&quot;: &quot;قوت ومونة&quot;,
+          &quot;icon&quot;: &quot;cart&quot;,
+          &quot;color_hex&quot;: &quot;#00e676&quot;
+        },
+        &quot;budget&quot;: null,
+        &quot;transaction&quot;: {
+          &quot;type&quot;: &quot;expense&quot;,
+          &quot;amount&quot;: 25.0,
+          &quot;date&quot;: &quot;2026-12-30&quot;
+        }
+      },
+      &quot;note&quot;: &quot;لم يُنفَّذ شيء. اشرح الأثر للمستخدم واطلب تأكيده عبر أزرار الواجهة.&quot;
+    }
+  }
+]</pre>
+</details>
+<button type="button" class="copy-btn mono" data-copy="أعددت خطة عمل لإضافة مصروف القهوة (25 د.م.) — راجع بطاقة التأكيد أدناه." style="border:1px solid var(--b);background:var(--card);color:var(--t4);font-size:.52rem;padding:2px 6px">نسخ</button>
+</div>
+</div>
+<div class="msg-row" style="display:flex;gap:12px;flex-shrink:0;flex-direction:row">
+<div style="width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid var(--green)55;background:var(--green)12;color:var(--green);box-shadow:0 0 10px var(--green)22;flex-shrink:0">🤖</div>
+<div style="display:flex;flex-direction:column;gap:4px;min-width:0;max-width:82%;">
+<div style="display:flex;align-items:center;gap:8px"><span class="mono" style="font-size:.55rem;letter-spacing:1.5px;color:var(--green)">TRACKFLOW AI</span><span class="mono" style="font-size:.52rem;color:var(--t4)">22:57</span></div>
+<div class="msg-body md" style="border:1px solid var(--b);background:var(--card2);border-right:2px solid rgba(0,230,118,.4);padding:12px 16px;width:100%;border-radius:0"><p>❌ تم إلغاء الإجراء بناءً على طلبك.</p>
+</div>
+<button type="button" class="copy-btn mono" data-copy="❌ تم إلغاء الإجراء بناءً على طلبك." style="border:1px solid var(--b);background:var(--card);color:var(--t4);font-size:.52rem;padding:2px 6px">نسخ</button>
+</div>
+</div>
+</div>
+<div class="ar" style="border-top:1px solid var(--b);padding:14px;text-align:center;color:var(--t4);font-size:.8rem">هذه المحادثة مغلقة — ابدأ محادثة جديدة للمتابعة.</div>
+</div>
+</div>
+<div class="card" style="margin-top:14px;padding:10px 14px">
+<div class="ar" style="display:flex;gap:8px;align-items:center;color:var(--t3);font-size:.78rem"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="7.5"/><path d="M8 8a2 2 0 1 1 2.8 1.8c-.6.3-.8.7-.8 1.4" stroke-linecap="round"/><circle cx="10" cy="13.8" r="0.9" fill="currentColor" stroke="none"/></svg> الوكيل يقرأ أرقامك الحقيقية قبل أي رأي — ولا ينفّذ أي تغيير دون موافقتك الصريحة عبر بطاقة خطة العمل.</div>
+</div>
+</div>
+</main>
+</div>
+<div class="palette-wrap" id="palette" style="display:none">
+<div class="palette">
+<div class="palette-in"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="9" cy="9" r="5.5"/><path d="M13 13l4 4" stroke-linecap="round"/></svg><input id="palInp" placeholder="ابحث: معاملات، حسابات، تصنيفات، أهداف…" autocomplete="off"></div>
+<div class="palette-res" id="palRes"></div>
+</div>
+</div>
+<div class="overlay" id="quickAddModal" style="display:none"><div class="modal"><div class="modal-h"><h3 id="qaTitle" style="letter-spacing:3px;display:flex;align-items:center;gap:8px;color:var(--green)"><svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M11.5 2L4.5 11.5h4.5L8.5 18l7-9.5h-4.5z" stroke-linejoin="round"/></svg><span id="qaTitleTxt">عملية سريعة</span></h3><button class="x-btn" onclick="tfClose('quickAddModal')">✕</button></div><form method="POST" action="/transactions" id="qaTxMode">
+<input type="hidden" name="_token" value="326802540baef84a6d3659b51f8d9dbd4b155a325f65c60b6e932f237abc">
+<div class="tx-type-toggle">
+<button type="button" class="tt-btn on" data-tt="expense" onclick="tfTxType(this,'expense')">مصروف</button>
+<button type="button" class="tt-btn" data-tt="income" onclick="tfTxType(this,'income')">دخل</button>
+</div>
+<input type="hidden" name="type" value="expense">
+<div class="form-grid">
+<div class="field"><label>// الفئة</label><select name="category_id"><option value="">غير مصنف</option><option value="6" style="color:#ffc107">ترفيه</option><option value="5" style="color:#b388ff">تعليم</option><option value="8" style="color:#00e676">راتب</option><option value="4" style="color:#ff5c5c">صحة</option><option value="3" style="color:#ffb74d">فواتير وخدمات</option><option value="1" style="color:#00e676">قوت ومونة</option><option value="9" style="color:#8bc34a">مداخيل أخرى</option><option value="7" style="color:#4dd0e1">ملبوسات</option><option value="2" style="color:#00d4ff">مواصلات</option><option value="10" style="color:#ff9800">قهوتي</option></select></div>
+<div class="field"><label>// الحساب</label><select name="account_id" required><option value="" disabled selected>اختر حساب</option><option value="2">حساب رئيسي</option></select></div>
+</div>
+<div class="field"><label>// المبلغ (MAD)</label><input name="amount" placeholder="0.00" inputmode="decimal" required style="font-family:'Share Tech Mono',monospace;color:var(--red)"></div>
+<div class="field"><label>// الوصف</label><input name="description" placeholder="مثال: تسوق أسبوعي..."></div>
+<div class="form-grid">
+<div class="field"><label>// التاريخ والوقت</label><input type="datetime-local" name="transaction_date" required style="font-family:'Share Tech Mono',monospace"></div>
+<div class="field"><label>// الدفع</label><select name="payment_method"><option value="cash">نقدًا</option><option value="card">بطاقة</option><option value="transfer">تحويل</option><option value="other">أخرى</option></select></div>
+</div>
+<button type="button" class="tx-more" onclick="tfToggleMore(this)">
+<span style="display:flex;align-items:center;gap:8px"><svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 6h14M3 10h14M3 14h14" stroke-linecap="round"/><circle cx="8" cy="6" r="1.8"/><circle cx="13" cy="10" r="1.8"/><circle cx="6" cy="14" r="1.8"/></svg>خيارات إضافية</span>
+<svg class="chev" width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 8l5 5 5-5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+</button>
+<div class="tx-extra" style="display:none"><div class="tx-extra-in">
+<div class="field"><label>ملاحظات</label><textarea name="notes" rows="2" placeholder="مثال: تفاصيل إضافية عن العملية..."></textarea></div>
+<div class="field"><label>وسوم</label><input name="tags" placeholder="افصل بفاصلة: عمل، ضروري"></div>
+</div></div>
+<button class="btn-term" type="submit">// حفظ العملية //</button>
+</form>
+<form method="POST" action="/transfers" id="qaTrMode" style="display:none">
+<input type="hidden" name="_token" value="326802540baef84a6d3659b51f8d9dbd4b155a325f65c60b6e932f237abc">
+<div style="border:1px solid color-mix(in srgb,var(--cyan) 20%,transparent);background:color-mix(in srgb,var(--cyan) 6%,transparent);padding:10px 14px;margin-bottom:14px;font-size:.72rem;line-height:1.9;color:var(--t2)">
+التحويل ينقل المال بين حسابينك — يتحرك الرصيدان فورًا، <b style="color:var(--cyan)">ولا يُحسب مصروفًا ولا دخلًا</b> في أي إحصائية.
+</div>
+<div class="field"><label>// من حساب (المصدر)</label><select name="from_account_id" id="qaFrom" required onchange="tfQaPreview()"><option value="" disabled selected>اختر حساب المصدر</option><option value="2" data-bal="12.902">حساب رئيسي — 12.902 MAD</option></select></div>
+<div style="display:flex;justify-content:center;margin:2px 0">
+<button type="button" class="qa-swap" title="عكس الاتجاه" onclick="tfSwapAccounts()">
+<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7h12l-3-3M17 13H5l3 3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+</button>
+</div>
+<div class="field"><label>// إلى حساب (المستقبِل)</label><select name="to_account_id" id="qaTo" required><option value="" disabled selected>اختر حساب المستقبِل</option><option value="2">حساب رئيسي</option></select></div>
+<div class="form-grid">
+<div class="field"><label>// المبلغ (MAD)</label><input name="amount" id="qaAmount" placeholder="0.00" inputmode="decimal" required style="font-family:'Share Tech Mono',monospace;color:var(--cyan);font-size:1rem" oninput="tfQaPreview()"></div>
+<div class="field"><label>// الرسوم</label><input name="fee" id="qaFee" placeholder="0.00" inputmode="decimal" style="font-family:'Share Tech Mono',monospace" oninput="tfQaPreview()"></div>
+</div>
+<div class="field"><label>// الوصف</label><input name="description" placeholder="مثال: سحب من الصرّاف..."></div>
+<div class="field"><label>// التاريخ والوقت</label><input type="datetime-local" name="transfer_date" required style="font-family:'Share Tech Mono',monospace"></div>
+<div id="qaPreview" style="display:none;border:1px solid color-mix(in srgb,var(--cyan) 20%,transparent);background:color-mix(in srgb,var(--cyan) 6%,transparent);padding:12px 16px">
+<div class="mono" style="font-size:.62rem;letter-spacing:1.5px;color:var(--t4);margin-bottom:8px">// معاينة الأثر</div>
+<div style="display:flex;justify-content:space-between;font-size:.72rem"><span style="color:var(--t3)">رصيد الحساب المصدر بعد التحويل</span><b class="mono" id="qaPreviewVal" style="color:var(--t1)" dir="ltr"></b></div>
+<div id="qaPreviewWarn" style="display:none;color:var(--red);font-size:.7rem;margin-top:6px">⚠ الرصيد غير كافٍ.</div>
+</div>
+<button class="btn-term" type="submit" style="margin-top:12px;border-color:var(--cyan);color:var(--cyan);background:color-mix(in srgb,var(--cyan) 7%,transparent)">// تنفيذ التحويل //</button>
+</form>
+</div></div>
+<script src="/assets/app.js" defer></script>
+</body>
+</html>

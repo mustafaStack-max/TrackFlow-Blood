@@ -325,15 +325,17 @@ pub const APP_JS: str = r###"(function () {
     wrap.style.display = "block";
     document.body.style.overflow = "hidden";
     fetch("/dashboard/transactions?" + params.join("&")).then(function (r) { return r.json(); }).then(function (data) {
+      var meta = data.meta || {};
       var txs = data.transactions || [];
       if (sum) {
-        var fmt = function (cents) { return (cents / 100).toLocaleString("ar-MA", { minimumFractionDigits: 0, maximumFractionDigits: 2 }); };
+        var fmt = function (n) { return Number(n || 0).toLocaleString("ar-MA", { minimumFractionDigits: 0, maximumFractionDigits: 2 }); };
         var rows = [];
-        rows.push('<div><div class="mono v">' + (data.count || txs.length) + '</div><div class="l">عملية</div></div>');
-        if (data.income > 0) { rows.push('<div><div class="mono v" style="color:var(--green)" dir="ltr">+' + fmt(data.income) + '</div><div class="l">دخل</div></div>'); }
-        if (data.expense > 0) { rows.push('<div><div class="mono v" style="color:var(--red)" dir="ltr">-' + fmt(data.expense) + '</div><div class="l">مصروف</div></div>'); }
+        rows.push('<div><div class="mono v">' + (meta.count != null ? meta.count : txs.length) + '</div><div class="l">عملية</div></div>');
+        if (meta.income > 0) { rows.push('<div><div class="mono v" style="color:var(--green)" dir="ltr">+' + Number(meta.income).toFixed(2) + '</div><div class="l">دخل</div></div>'); }
+        if (meta.expense > 0) { rows.push('<div><div class="mono v" style="color:var(--red)" dir="ltr">-' + Number(meta.expense).toFixed(2) + '</div><div class="l">مصروف</div></div>'); }
         sum.innerHTML = rows.join("");
       }
+      if (sEl && kind !== "day" && meta.period_label) { sEl.textContent = meta.period_label; }
       if (!body) { return; }
       if (!txs.length) {
         body.innerHTML = '<div class="mono" style="color:var(--t4);text-align:center;padding:40px;font-size:.7rem;letter-spacing:2px">// لا توجد معاملات في هذا السياق //</div>';
@@ -342,16 +344,17 @@ pub const APP_JS: str = r###"(function () {
       body.innerHTML = "";
       txs.forEach(function (t) {
         var isIncome = t.type === "income";
+        var cc = t.category_color || "#5a8068";
         var card = document.createElement("div");
         card.className = "drill-card";
         card.innerHTML =
           '<div style="flex:1;min-width:0">' +
           '<div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline">' +
-          '<span style="font-size:.82rem;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + (t.description || "—") + "</span>" +
-          '<span class="mono" style="font-weight:700;flex-shrink:0;color:' + (isIncome ? "var(--green)" : "var(--red)") + '" dir="ltr">' + (isIncome ? "+" : "-") + t.amount + "</span>" +
+          '<span style="font-size:.82rem;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--t1)">' + (t.description || "—") + "</span>" +
+          '<span class="mono" style="font-size:.82rem;font-weight:700;flex-shrink:0;color:' + (isIncome ? "var(--green)" : "var(--red)") + '" dir="ltr">' + (isIncome ? "+" : "-") + fmt(t.amount) + "</span>" +
           "</div>" +
           '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;align-items:center">' +
-          '<span class="cat-chip" style="color:' + (t.category_color || "var(--t3)") + '">' + t.category + "</span>" +
+          '<span class="mono" style="font-size:.6rem;padding:2px 6px;border:1px solid ' + cc + '44;color:' + cc + ';background:' + cc + '15">' + t.category + "</span>" +
           '<span class="mono" style="font-size:.62rem;color:var(--cyan)">' + t.account + "</span>" +
           '<span class="mono" style="font-size:.62rem;color:var(--t4)" dir="ltr">' + t.date + " · " + t.time + "</span>" +
           "</div></div>";
