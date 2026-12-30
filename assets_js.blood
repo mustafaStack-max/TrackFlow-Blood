@@ -82,6 +82,7 @@ pub const APP_JS: str = r###"(function () {
       $$(".overlay").forEach(function (m) { m.style.display = "none"; });
       var pal = $("#palette"); if (pal) { pal.style.display = "none"; }
       var np = $("#notifPop"); if (np) { np.style.display = "none"; }
+      var fp = $("#footPop"); if (fp) { fp.style.display = "none"; }
     }
   });
 
@@ -102,35 +103,64 @@ pub const APP_JS: str = r###"(function () {
   /* ── جرس التنبيهات ── */
   var unreadCount = 0;
   function fmtTime(iso) { return iso ? iso.replace("T", " ").substring(0, 16) : ""; }
+  window.tfFootPop = function () {
+    var p = $("#footPop");
+    if (p) { p.style.display = p.style.display === "block" ? "none" : "block"; }
+  };
   window.tfBell = function () {
     var pop = $("#notifPop");
     if (!pop) { return; }
     pop.style.display = pop.style.display === "block" ? "none" : "block";
     if (pop.style.display === "block") { fetchNotifications(true); }
   };
+  var notifData = [];
+  var notifFilter = "all";
+  window.tfNotifFilter = function (kind) {
+    notifFilter = kind;
+    var ta = $("#npTabAll"), tu = $("#npTabUnread");
+    if (ta) { ta.className = "np-tab" + (kind === "all" ? " on" : ""); }
+    if (tu) { tu.className = "np-tab" + (kind === "unread" ? " on" : ""); }
+    renderNotifications();
+  };
+  function renderNotifications() {
+    var list = $("#notifList");
+    if (!list) { return; }
+    var shown = notifData.filter(function (n) { return notifFilter === "all" || !n.read_at; });
+    if (shown.length) {
+      list.innerHTML = "";
+      shown.forEach(function (n) {
+        var d = document.createElement("div");
+        d.className = "notif" + (n.read_at ? "" : " unread");
+        d.innerHTML = '<div class="ic">' + n.icon + '</div><div style="flex:1"><div class="tt">' + n.title +
+          '</div><div class="bd">' + n.body + '</div><div class="tm">' + fmtTime(n.created_at) +
+          '</div></div>' + (n.read_at ? "" : '<button class="btn btn-ghost btn-sm" onclick="tfReadOne(' + n.id + ')">قراءة</button>');
+        list.appendChild(d);
+      });
+    } else {
+      list.innerHTML = notifFilter === "unread"
+        ? '<div class="np-empty"><div class="ar np-e-t">لا توجد إشعارات غير مقروءة</div><div class="ar np-e-s">ستظهر هنا تنبيهات الميزانية لحظة تجاوزها الحدود</div></div>'
+        : '<div class="np-empty"><div class="ar np-e-t">لا توجد إشعارات بعد</div><div class="ar np-e-s">ستظهر هنا تنبيهات الميزانية لحظة تجاوزها الحدود</div></div>';
+    }
+  }
   function fetchNotifications(markVisible) {
     fetch("/notifications").then(function (r) { return r.json(); }).then(function (data) {
       unreadCount = data.unread || 0;
+      notifData = data.notifications || [];
       var badge = $("#bellDot");
       if (badge) {
         badge.style.display = unreadCount > 0 ? "grid" : "none";
         badge.textContent = unreadCount > 99 ? "99+" : String(unreadCount);
       }
-      var list = $("#notifList");
-      if (list && data.notifications && data.notifications.length) {
-        list.innerHTML = "";
-        data.notifications.forEach(function (n) {
-          var d = document.createElement("div");
-          d.className = "notif" + (n.read_at ? "" : " unread");
-          d.innerHTML = '<div class="ic">' + n.icon + '</div><div style="flex:1"><div class="tt">' + n.title +
-            '</div><div class="bd">' + n.body + '</div><div class="tm">' + fmtTime(n.created_at) +
-            '</div></div>' + (n.read_at ? "" : '<button class="btn btn-ghost btn-sm" onclick="tfReadOne(' + n.id + ')">قراءة</button>');
-          list.appendChild(d);
-        });
-      } else if (list) {
-        list.innerHTML = '<div class="empty" style="padding:32px 10px"><div class="ic">🔕</div>لا توجد تنبيهات</div>';
+      var npNew = $("#npNew");
+      if (npNew) {
+        npNew.style.display = unreadCount > 0 ? "inline-block" : "none";
+        npNew.textContent = unreadCount + " جديد";
       }
-      if (markVisible && unreadCount === 0) { pop.style.display = "none"; }
+      var npCnt = $("#npUnreadCnt");
+      if (npCnt) { npCnt.textContent = unreadCount > 0 ? String(unreadCount) : ""; }
+      var npTotal = $("#npCount");
+      if (npTotal) { npTotal.textContent = notifData.length + " إشعار محفوظ"; }
+      renderNotifications();
     }).catch(function () {});
   }
   window.tfReadOne = function (id) {

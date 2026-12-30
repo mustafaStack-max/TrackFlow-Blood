@@ -54,6 +54,7 @@ fn build_transfers_page(rows: std.Vec<TransferRow>, accs: std.Vec<AccountRow>, t
         s.push("<div class=\"card\">$emp</div>")
     } else {
         let gear_ic: str = icon("gear")
+        let trash_ic: str = icon("trash")
         s.push("<div class=\"card\" style=\"padding:0\"><div style=\"overflow-x:auto\"><table class=\"tbl\"><thead><tr><th>من</th><th>إلى</th><th>الوصف</th><th>التاريخ</th><th>المبلغ</th><th>الرسوم</th><th></th></tr></thead><tbody>\n")
         for i in 0..rows.len() {
             let r: TransferRow = rows.get(i) ?? TransferRow {
@@ -66,7 +67,7 @@ fn build_transfers_page(rows: std.Vec<TransferRow>, accs: std.Vec<AccountRow>, t
             let tr_desc: str = esc(r.description)
             let tr_date: str = r.transfer_date
             let rid: str = "${r.id}"
-            s.push("<tr><td>$from_name</td><td>$to_name</td><td>$tr_desc</td><td class=\"mono\" style=\"color:var(--t3)\">$tr_date</td><td class=\"amount priv\">$amount_txt</td><td class=\"amount neg priv\">$fee_txt</td><td><button class=\"icon-btn\" data-open=\"trEdit$rid\" title=\"تعديل\">$gear_ic</button></td></tr>\n")
+            s.push("<tr><td>$from_name</td><td>$to_name</td><td>$tr_desc</td><td class=\"mono\" style=\"color:var(--t3)\">$tr_date</td><td class=\"amount priv\">$amount_txt</td><td class=\"amount neg priv\">$fee_txt</td><td style=\"white-space:nowrap\"><button class=\"icon-btn\" data-open=\"trEdit$rid\" title=\"تعديل\">$gear_ic</button> <form method=\"post\" action=\"/transfers/$rid/delete\" style=\"display:inline\" data-confirm=\"هل تريد حذف هذا التحويل؟\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"icon-btn del\" type=\"submit\" title=\"حذف\">$trash_ic</button></form></td></tr>\n")
             let modal: str = transfer_edit_modal(r.clone(), accs, csrf)
             s.push(modal)
         }

@@ -25,44 +25,144 @@ pub fn accounts_of(user_id: i64) -> std.Vec<AccountRow> needs { sql.Db } fails {
     sql.query_as<AccountRow>("SELECT id, uuid, name, type, balance_cents, currency, color_hex, is_active FROM accounts WHERE user_id = ? AND deleted_at IS NULL ORDER BY is_active DESC, id", [sql.int(user_id)])?
 }
 
+/// إحصائيات لكل حساب (دخل/مصروف/عدد من جدول المعاملات).
+@derive(sql.Row)
+pub struct AccStatRow {
+    pub account_id: i64,
+    pub inc_cents: i64,
+    pub exp_cents: i64,
+    pub n: i64,
+}
+
 /// صفحة الحسابات.
 pub fn page_accounts(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
     let .Some(user) = ctx.user else {
         return redirect("/login")
     }
+    let search: str = q_param(q, "q")
+    let ftype: str = q_param(q, "type")
     let rows: std.Vec<AccountRow> = accounts_of(user.id)?
     let stats: NavStats = nav_stats(user.id)?
     let total: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(balance_cents), 0) FROM accounts WHERE user_id = ? AND deleted_at IS NULL", [sql.int(user.id)])?
     let active_count: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM accounts WHERE user_id = ? AND is_active = 1 AND deleted_at IS NULL", [sql.int(user.id)])?
+    let total_inc: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE user_id = ? AND type = 'income' AND deleted_at IS NULL", [sql.int(user.id)])?
+    let total_exp: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE user_id = ? AND type = 'expense' AND deleted_at IS NULL", [sql.int(user.id)])?
+    let acc_stats: std.Vec<AccStatRow> = sql.query_as<AccStatRow>(
+        "SELECT account_id, COALESCE(SUM(CASE WHEN type = 'income' THEN amount_cents ELSE 0 END), 0) AS inc_cents, COALESCE(SUM(CASE WHEN type = 'expense' THEN amount_cents ELSE 0 END), 0) AS exp_cents, COUNT(*) AS n FROM transactions WHERE user_id = ? AND deleted_at IS NULL GROUP BY account_id",
+        [sql.int(user.id)],
+    )?
     let (flash, flash_type): (str, str) = flash_of(ctx)
-    let content: str = build_accounts_page(rows, total, active_count, csrf)
+    let content: str = build_accounts_page(rows, total, active_count, total_inc, total_exp, acc_stats, search, ftype, csrf)
     let page: str = app_shell("/accounts", "الحسابات", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)?
     html_response(200, page)
 }
 
-fn build_accounts_page(rows: std.Vec<AccountRow>, total_cents: i64, active_count: i64, csrf: str) -> str {
+/// بطاقة حساب — مطابقة لتصميم الأصل (شريط لوني، أيقونة، أرصدة دخل/مصروف).
+fn account_card(move r: AccountRow, st: Option<AccStatRow>, is_top: bool, csrf: str) -> str {
+    let balance_txt: str = fmt_mad(r.balance_cents)
+    let color: str = if r.color_hex.len() == 7 { r.color_hex.clone() } else { "#00e676".clone() }
+    let type_lbl: str = account_type_label(r.type)
+    let type_ic: str = icon(account_type_icon(r.type))
+    let gear_ic: str = icon("gear")
+    let (inc_txt, exp_txt, n_txt): (str, str, str) = match st {
+        .Some(s) => (fmt_mad(s.inc_cents), fmt_mad(s.exp_cents), "${s.n}")
+        .None => ("0".clone(), "0".clone(), "0".clone())
+    }
+    let active_pill: str = if r.is_active == 1 { "" } else { "<span class=\"pill gray\">موقوف</span>" }
+    let top_badge: str = if is_top { "<span class=\"pill gold mono\" title=\"أعلى رصيد\">TOP</span>" } else { "" }
+    let modal: str = account_edit_modal(r.clone(), csrf)
+    let name_esc: str = esc(r.name)
+    "<div class=\"card acc-card\" style=\"position:relative;overflow:hidden;padding:16px\">\n<div style=\"position:absolute;top:0;inset-inline:0;height:2px;background:$color\"></div>\n<div class=\"acc-head\">\n<div style=\"display:flex;align-items:center;gap:10px;min-width:0\">\n<span class=\"acc-type-ic\" style=\"border-color:${color}55;background:color-mix(in srgb,$color 10%,transparent);color:$color\">$type_ic</span>\n<div style=\"min-width:0\">\n<div class=\"head-font acc-name\">$name_esc $active_pill $top_badge</div>\n<span class=\"mono acc-type-badge\" style=\"color:$color;border-color:${color}55;background:color-mix(in srgb,$color 10%,transparent)\">$type_lbl</span>\n</div>\n</div>\n<button class=\"icon-btn\" data-open=\"accEdit${r.id}\" title=\"تعديل\">$gear_ic</button>\n</div>\n<div class=\"acc-balance mono priv\" style=\"color:$color;text-shadow:0 0 20px ${color}33\">$balance_txt <small>MAD</small></div>\n<div class=\"acc-mini-grid\">\n<div class=\"acc-mini\"><div class=\"mono acc-mini-lbl\">↑ INCOME</div><div class=\"mono acc-mini-val\" style=\"color:var(--green)\">$inc_txt</div></div>\n<div class=\"acc-mini\"><div class=\"mono acc-mini-lbl\">↓ EXPENSE</div><div class=\"mono acc-mini-val\" style=\"color:var(--red)\">$exp_txt</div></div>\n</div>\n<div class=\"acc-foot\">\n<span class=\"mono\">$n_txt عملية</span>\n<form method=\"POST\" action=\"/accounts/${r.uuid}/delete\" data-confirm=\"حذف الحساب؟ ستبقى معاملاته لكنه يُستثنى من الإحصائيات.\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-sm\" type=\"submit\" style=\"border-color:rgba(255,92,92,.4);color:var(--red)\">حذف</button></form>\n</div>\n</div>\n$modal"
+}
+
+fn build_accounts_page(rows: std.Vec<AccountRow>, total_cents: i64, active_count: i64, total_inc: i64, total_exp: i64, acc_stats: std.Vec<AccStatRow>, search: str, ftype: str, csrf: str) -> str {
     let total_txt: str = fmt_mad(total_cents)
+    let inc_txt: str = fmt_mad(total_inc)
+    let exp_txt: str = fmt_mad(total_exp)
     let plus_ic: str = icon("plus")
+    let search_ic: str = icon("search")
     let s: str = page_head("الحسابات", "جميع حساباتك وأرصدتها الحالية", "<button class=\"btn btn-primary\" data-open=\"accModal\">$plus_ic حساب جديد</button>")
-    s.push("<div class=\"grid g3\" style=\"margin-bottom:20px\">\n<div class=\"card\"><div class=\"kpi-lbl\">إجمالي الأرصدة</div><div class=\"kpi-val amount priv\">$total_txt</div><div class=\"kpi-lbl\">MAD</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">حسابات نشطة</div><div class=\"kpi-val\">$active_count</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">إجمالي الحسابات</div><div class=\"kpi-val\">${rows.len()}</div></div>\n</div>\n")
-    if rows.len() == 0 {
-        let emp: str = empty_state("", "لا توجد حسابات بعد — أضف محفظتك الأولى")
-        s.push("<div class=\"card\">$emp</div>")
+    // شريط الإحصائيات — مطابق للصفحة الأصلية
+    s.push("<div class=\"statsbar\">\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--gold)\"></i>الثروة الإجمالية</div><div class=\"cv mono priv\" style=\"color:var(--gold)\">$total_txt <small>MAD</small></div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--green)\"></i>إجمالي الدخل</div><div class=\"cv mono priv\" style=\"color:var(--green)\">$inc_txt <small>MAD</small></div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--red)\"></i>إجمالي المصاريف</div><div class=\"cv mono priv\" style=\"color:var(--red)\">$exp_txt <small>MAD</small></div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--cyan)\"></i>الحسابات</div><div class=\"cv mono\">${rows.len()} <small>($active_count نشط)</small></div></div>\n</div>\n")
+    // شريط البحث والفلاتر
+    let types: std.Vec<str> = ["all", "cash", "bank", "card", "savings", "other"].to_vec()
+    let filters_html: str = ""
+    for i in 0..types.len() {
+        let t: str = types.get(i) ?? "all"
+        let lbl: str = if t == "all" { "الكل".clone() } else { account_type_label(t) }
+        let cnt: u64 = if t == "all" {
+            rows.len()
+        } else {
+            let n: u64 = 0
+            for j in 0..rows.len() {
+                let r: AccountRow = rows.get(j) ?? AccountRow {
+                    id: 0, uuid: "", name: "", type: "cash", balance_cents: 0, currency: "MAD", color_hex: "#00e676", is_active: 1,
+                }
+                if r.type == t {
+                    n += 1
+                }
+            }
+            n
+        }
+        let on: str = if t == ftype || (t == "all" && ftype.len() == 0) { " style=\"border-color:var(--green);color:var(--void);background:var(--green)\"" } else { " style=\"border-color:var(--b);color:var(--t3)\"" }
+        let href: str = if t == "all" { "/accounts".clone() } else { "/accounts?type=$t".clone() }
+        filters_html.push("<a href=\"$href\" class=\"ar acc-filter\"$on>$lbl <span class=\"mono\" style=\"font-size:.55rem;opacity:.7\">($cnt)</span></a>")
+    }
+    let search_val: str = esc(search)
+    s.push("<div class=\"acc-toolbar\">\n<form method=\"get\" action=\"/accounts\" style=\"display:flex;align-items:center;gap:8px;border:1px solid var(--b);background:var(--card2);padding:9px 12px;flex:1;min-width:220px\">\n<span style=\"color:var(--t4);display:grid;place-items:center\">$search_ic</span>\n<input type=\"text\" name=\"q\" value=\"$search_val\" placeholder=\"ابحث في الحسابات...\" class=\"ar\" style=\"flex:1;background:transparent;border:none;outline:none;color:var(--t1);font-size:.78rem\">\n<button type=\"submit\" class=\"mono\" style=\"background:none;border:none;color:var(--green);cursor:pointer;font-size:.62rem;letter-spacing:2px\">GO</button>\n</form>\n<div style=\"display:flex;flex-wrap:wrap;gap:6px\">$filters_html</div>\n</div>\n")
+    // فلترة
+    let shown: std.Vec<AccountRow> = Vec.new<AccountRow>()
+    let q_low: str = search.lower()
+    for i in 0..rows.len() {
+        let r: AccountRow = rows.get(i) ?? AccountRow {
+            id: 0, uuid: "", name: "", type: "cash", balance_cents: 0, currency: "MAD", color_hex: "#00e676", is_active: 1,
+        }
+        if ftype.len() > 0 && ftype != "all" && r.type != ftype {
+            continue
+        }
+        if search.len() > 0 && !r.name.lower().contains(q_low) && !r.type.contains(q_low) {
+            continue
+        }
+        shown.push(r.clone())
+    }
+    // أعلى رصيد (شارة TOP)
+    let top_id: i64 = -1
+    let top_bal: i64 = -9223372036854775807
+    for i in 0..rows.len() {
+        let r: AccountRow = rows.get(i) ?? AccountRow {
+            id: 0, uuid: "", name: "", type: "cash", balance_cents: 0, currency: "MAD", color_hex: "#00e676", is_active: 1,
+        }
+        if r.balance_cents > top_bal {
+            top_bal = r.balance_cents
+            top_id = r.id
+        }
+    }
+    s.push("<span class=\"mono\" style=\"display:block;margin:10px 2px;font-size:.6rem;letter-spacing:1.5px;color:var(--t4)\">${shown.len()} / ${rows.len()}</span>\n")
+    if shown.len() == 0 {
+        if search.len() > 0 {
+            s.push("<div class=\"acc-dashed\"><div class=\"mono empty-line\">// لا توجد نتائج مطابقة //</div></div>")
+        } else {
+            s.push("<div class=\"acc-dashed\"><div class=\"mono empty-line\">// لا توجد حسابات بعد — أضف محفظتك الأولى //</div><button class=\"btn btn-primary\" type=\"button\" data-open=\"accModal\" style=\"margin-top:14px\">$plus_ic أضف أول حساب</button></div>")
+        }
     } else {
         s.push("<div class=\"grid g3\">\n")
-        for i in 0..rows.len() {
-            let r: AccountRow = rows.get(i) ?? AccountRow {
+        for i in 0..shown.len() {
+            let r: AccountRow = shown.get(i) ?? AccountRow {
                 id: 0, uuid: "", name: "", type: "cash", balance_cents: 0, currency: "MAD", color_hex: "#00e676", is_active: 1,
             }
-            let balance_txt: str = fmt_mad(r.balance_cents)
-            let balance_cls: str = if r.balance_cents < 0 { "kpi-val amount neg priv" } else { "kpi-val amount pos priv" }
-            let type_lbl: str = account_type_label(r.type)
-            let type_ic: str = icon(account_type_icon(r.type))
-            let gear_ic: str = icon("gear")
-            let active_pill: str = if r.is_active == 1 { "" } else { "<span class=\"pill gray\">موقوف</span>" }
-            let modal: str = account_edit_modal(r.clone(), csrf)
-            s.push("<div class=\"card\">\n<div class=\"card-h\"><div class=\"card-t\">$type_ic ${esc(r.name)} $active_pill</div><div style=\"display:flex;gap:6px\"><button class=\"icon-btn\" data-open=\"accEdit${r.id}\" title=\"تعديل\">$gear_ic</button></div></div>\n<div class=\"$balance_cls\">$balance_txt</div>\n<div class=\"kpi-lbl\">$type_lbl · ${r.currency}</div>\n<form method=\"POST\" action=\"/accounts/${r.uuid}/delete\" data-confirm=\"حذف الحساب؟ ستبقى معاملاته لكنه يُستثنى من الإحصائيات.\" style=\"margin-top:10px\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-danger btn-sm\" type=\"submit\">حذف</button></form>\n</div>\n$modal\n")
+            let st: Option<AccStatRow> = .None
+            for j in 0..acc_stats.len() {
+                let a: AccStatRow = acc_stats.get(j) ?? AccStatRow { account_id: 0, inc_cents: 0, exp_cents: 0, n: 0 }
+                if a.account_id == r.id {
+                    st = .Some(a)
+                }
+            }
+            let card: str = account_card(r.clone(), st, r.id == top_id, csrf)
+            s.push(card)
+            s.push("\n")
         }
+        // بطاقة إضافة جديدة
+        s.push("<button type=\"button\" class=\"acc-add-card\" onclick=\"tfOpen('accModal')\">\n<span style=\"color:var(--green);opacity:.6\">$plus_ic</span>\n<span class=\"ar\" style=\"font-weight:700;color:var(--green);font-size:.85rem\">حساب جديد</span>\n<span class=\"mono\" style=\"font-size:.55rem;letter-spacing:1px;color:var(--t4)\">CASH · BANK · CARD · SAVINGS</span>\n</button>\n")
         s.push("</div>")
     }
     let create_modal: str = account_create_modal()

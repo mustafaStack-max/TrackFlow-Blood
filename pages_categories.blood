@@ -30,17 +30,23 @@ pub fn page_categories(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql
     }
     let rows: std.Vec<CategoryRow> = categories_of(user.id)?
     let stats: NavStats = nav_stats(user.id)?
+    let search: str = q_param(q, "q")
+    let ftype: str = q_param(q, "type")
     let (flash, flash_type): (str, str) = flash_of(ctx)
-    let content: str = build_categories_page(rows, user.id, csrf)?
+    let content: str = build_categories_page(rows, user.id, search, ftype, csrf)?
     let page: str = app_shell("/categories", "التصنيفات", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)?
     html_response(200, page)
 }
 
-fn build_categories_page(rows: std.Vec<CategoryRow>, user_id: i64, csrf: str) -> str needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+fn build_categories_page(rows: std.Vec<CategoryRow>, user_id: i64, search: str, ftype: str, csrf: str) -> str needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
     let plus_ic: str = icon("plus")
+    let search_ic: str = icon("search")
+    let shield_ic: str = icon("shield")
+    let palette_ic: str = icon("palette")
     let s: str = page_head("التصنيفات", "نظامية مشتركة + تصنيفاتك الخاصة", "<button class=\"btn btn-primary\" data-open=\"catModal\">$plus_ic تصنيف جديد</button>")
     let sys_count: i64 = 0
     let user_count: i64 = 0
+    let total_usage: i64 = 0
     for i in 0..rows.len() {
         let r: CategoryRow = rows.get(i) ?? CategoryRow {
             id: 0, name: "", icon: "", color_hex: "", is_system: 1, usage_90d: 0, last_used: "",
@@ -50,20 +56,55 @@ fn build_categories_page(rows: std.Vec<CategoryRow>, user_id: i64, csrf: str) ->
         } else {
             user_count += 1
         }
+        total_usage += r.usage_90d
     }
-    s.push("<div class=\"grid g3\" style=\"margin-bottom:20px\">\n<div class=\"card\"><div class=\"kpi-lbl\">تصنيفات نظامية</div><div class=\"kpi-val\">$sys_count</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">تصنيفاتك</div><div class=\"kpi-val\">$user_count</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">الإجمالي</div><div class=\"kpi-val\">${rows.len()}</div></div>\n</div>\n")
-    if rows.len() == 0 {
-        let emp: str = empty_state("", "لا توجد تصنيفات")
-        s.push("<div class=\"card\">$emp</div>")
+    // شريط الإحصائيات — مطابق للصفحة الأصلية
+    s.push("<div class=\"statsbar\">\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--cyan)\"></i>إجمالي التصنيفات</div><div class=\"cv mono\">${rows.len()}</div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--green)\"></i>تصنيفات النظام</div><div class=\"cv mono\" style=\"color:var(--green)\">$sys_count</div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--gold)\"></i>تصنيفات مخصصة</div><div class=\"cv mono\" style=\"color:var(--gold)\">$user_count</div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--red)\"></i>إجمالي الاستخدام</div><div class=\"cv mono\">$total_usage</div></div>\n</div>\n")
+    // شريط البحث والفلاتر — الكل / النظام / مخصص
+    let filters: std.Vec<(str, str)> = [("all".clone(), "الكل".clone()), ("system".clone(), "النظام".clone()), ("custom".clone(), "مخصص".clone())].to_vec()
+    let filters_html: str = ""
+    for i in 0..filters.len() {
+        let (key, lbl): (str, str) = filters.get(i) ?? ("all".clone(), "الكل".clone())
+        let on: str = if key == ftype || (key == "all" && ftype.len() == 0) { " style=\"border-color:var(--green);color:var(--void);background:var(--green)\"" } else { " style=\"border-color:var(--b);color:var(--t3)\"" }
+        let href: str = if key == "all" { "/categories".clone() } else { "/categories?type=$key".clone() }
+        filters_html.push("<a href=\"$href\" class=\"ar acc-filter\"$on>$lbl</a>")
+    }
+    let search_val: str = esc(search)
+    s.push("<div class=\"acc-toolbar\">\n<form method=\"get\" action=\"/categories\" style=\"display:flex;align-items:center;gap:8px;border:1px solid var(--b);background:var(--card2);padding:9px 12px;flex:1;min-width:220px\">\n<span style=\"color:var(--t4);display:grid;place-items:center\">$search_ic</span>\n<input type=\"text\" name=\"q\" value=\"$search_val\" placeholder=\"ابحث في التصنيفات...\" class=\"ar\" style=\"flex:1;background:transparent;border:none;outline:none;color:var(--t1);font-size:.78rem\">\n<button type=\"submit\" class=\"mono\" style=\"background:none;border:none;color:var(--green);cursor:pointer;font-size:.62rem;letter-spacing:2px\">GO</button>\n</form>\n<div style=\"display:flex;flex-wrap:wrap;gap:6px\">$filters_html</div>\n</div>\n")
+    // فلترة
+    let shown: std.Vec<CategoryRow> = Vec.new<CategoryRow>()
+    let q_low: str = search.lower()
+    for i in 0..rows.len() {
+        let r: CategoryRow = rows.get(i) ?? CategoryRow {
+            id: 0, name: "", icon: "", color_hex: "", is_system: 1, usage_90d: 0, last_used: "",
+        }
+        if ftype == "system" && r.is_system != 1 {
+            continue
+        }
+        if ftype == "custom" && r.is_system == 1 {
+            continue
+        }
+        if search.len() > 0 && !r.name.lower().contains(q_low) {
+            continue
+        }
+        shown.push(r.clone())
+    }
+    s.push("<span class=\"mono\" style=\"display:block;margin:10px 2px;font-size:.6rem;letter-spacing:1.5px;color:var(--t4)\">${shown.len()} / ${rows.len()}</span>\n")
+    if shown.len() == 0 {
+        if search.len() > 0 {
+            s.push("<div class=\"acc-dashed\"><div class=\"mono empty-line\">// لا توجد نتائج مطابقة //</div></div>")
+        } else {
+            s.push("<div class=\"acc-dashed\"><div class=\"mono empty-line\">// لا توجد تصنيفات //</div><button class=\"btn btn-primary\" type=\"button\" data-open=\"catModal\" style=\"margin-top:14px\">$plus_ic أضف أول تصنيف</button></div>")
+        }
     } else {
         s.push("<div class=\"grid g4\">\n")
-        for i in 0..rows.len() {
-            let r: CategoryRow = rows.get(i) ?? CategoryRow {
+        for i in 0..shown.len() {
+            let r: CategoryRow = shown.get(i) ?? CategoryRow {
                 id: 0, name: "", icon: "", color_hex: "", is_system: 1, usage_90d: 0, last_used: "",
             }
             let ic_key: str = category_icon_key(r.icon)
             let cat_ic: str = icon(ic_key)
-            let sys_pill: str = if r.is_system == 1 { "<span class=\"pill cyan\">نظامي</span>" } else { "" }
+            let sys_pill: str = if r.is_system == 1 { "<span class=\"pill cyan\">$shield_ic نظامي</span>" } else { "<span class=\"pill gold\">$palette_ic مخصص</span>" }
             let usage_lbl: str = if r.usage_90d > 0 { "${r.usage_90d} عملية · آخر 90 يوم" } else { "لا استخدام حديث" }
             let edit_btn: str = if r.is_system == 0 {
                 let gear_ic: str = icon("gear")
@@ -79,6 +120,8 @@ fn build_categories_page(rows: std.Vec<CategoryRow>, user_id: i64, csrf: str) ->
             let modal: str = if r.is_system == 0 { category_edit_modal(r.clone(), csrf) } else { "" }
             s.push("<div class=\"card\">\n<div class=\"card-h\"><div class=\"card-t\"><span class=\"cat-dot\" style=\"background:${r.color_hex};width:14px;height:14px\"></span> $cat_ic ${esc(r.name)}</div>$edit_btn</div>\n<div>$sys_pill <span class=\"pill gray\">$usage_lbl</span></div>\n$del_btn\n</div>\n$modal\n")
         }
+        // بطاقة إضافة جديدة
+        s.push("<button type=\"button\" class=\"acc-add-card\" onclick=\"tfOpen('catModal')\" style=\"min-height:150px\">\n<span style=\"color:var(--green);opacity:.6\">$plus_ic</span>\n<span class=\"ar\" style=\"font-weight:700;color:var(--green);font-size:.85rem\">تصنيف جديد</span>\n<span class=\"mono\" style=\"font-size:.55rem;letter-spacing:1px;color:var(--t4)\">SYSTEM · CUSTOM</span>\n</button>\n")
         s.push("</div>")
     }
     let modal_html: str = category_create_modal()
