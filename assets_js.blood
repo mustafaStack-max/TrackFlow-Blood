@@ -530,14 +530,56 @@ pub const APP_JS: str = r###"(function () {
   var agentMsgs = $("#agentMsgs");
   if (agentMsgs) { agentMsgs.scrollTop = agentMsgs.scrollHeight; }
   var agentInput = $("#agentInput");
+  var agentCount = $("#agentCount");
   if (agentInput) {
+    var agentSync = function () {
+      if (agentCount) { agentCount.textContent = agentInput.value.length + "/2000"; }
+      agentInput.style.height = "auto";
+      agentInput.style.height = Math.min(agentInput.scrollHeight, 130) + "px";
+    };
+    agentInput.addEventListener("input", agentSync);
+    agentSync();
     agentInput.addEventListener("keydown", function (e) {
-      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-        this.form.submit();
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        if (this.value.trim()) { this.form.submit(); }
       }
     });
     agentInput.focus();
   }
+  // مؤشر التفكير عند إرسال رسالة
+  var agentForm = $("#agentForm");
+  if (agentForm) {
+    agentForm.addEventListener("submit", function () {
+      var box = $("#agentMsgs");
+      if (!box) { return; }
+      var think = document.createElement("div");
+      think.className = "agent-thinking";
+      think.innerHTML = '<div style="width:32px;height:32px;display:grid;place-items:center;border:1px solid rgba(0,230,118,.4);background:rgba(0,230,118,.08);color:var(--green);flex-shrink:0">🤖</div>' +
+        '<div class="think-bubble"><span class="think-dots"><i></i><i></i><i></i></span><span class="ar" style="font-size:.68rem;color:var(--t3)">المساعد يحلّل بياناتك ويستشير الأدوات...</span></div>';
+      box.appendChild(think);
+      box.scrollTop = box.scrollHeight;
+      var btn = this.querySelector('button[type="submit"]');
+      if (btn) { btn.disabled = true; btn.style.opacity = ".45"; }
+    });
+  }
+  // عدّ تنازلي حي لبطاقات خطة العمل
+  $$(".pending-countdown").forEach(function (cd) {
+    var val = cd.querySelector(".cd-val");
+    if (!val) { return; }
+    var exp = cd.getAttribute("data-expires");
+    if (!exp) { val.textContent = "صالحة بدون انتهاء"; return; }
+    var target = new Date(exp.replace(" ", "T"));
+    if (isNaN(target.getTime())) { return; }
+    var tick = function () {
+      var mins = Math.floor((target.getTime() - Date.now()) / 60000);
+      if (mins <= 0) { val.textContent = "انتهت الصلاحية"; cd.style.color = "var(--red)"; return; }
+      val.textContent = "تنتهي بعد " + mins + " دقيقة";
+      if (mins <= 5) { cd.classList.add("urgent"); }
+    };
+    tick();
+    setInterval(tick, 30000);
+  });
 
   /* ── المخططات: تلميح تفاعلي ── */
   var tip = null;

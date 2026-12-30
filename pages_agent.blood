@@ -231,7 +231,7 @@ fn build_chat_area(user_id: i64, conv: ConvRow, csrf: str) -> str needs { sql.Db
             s.push("<button type=\"button\" class=\"qa-chip\" data-qa-text=\"$q_esc\">$q_esc</button>\n")
         }
         s.push("</div>\n")
-        s.push("<form method=\"post\" action=\"/agent/${conv.uuid}/chat\" style=\"border-top:1px solid var(--b);padding:12px\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<textarea id=\"agentInput\" name=\"message\" class=\"ar\" rows=\"2\" maxlength=\"2000\" placeholder=\"اكتب سؤالك للمساعد المالي...\" style=\"width:100%;background:var(--card2);border:1px solid var(--b);color:var(--t1);padding:10px 12px;border-radius:6px;resize:vertical;outline:none;font-family:inherit\" required></textarea>\n<div style=\"display:flex;justify-content:flex-end;margin-top:8px\">\n<button class=\"btn btn-primary btn-sm\" type=\"submit\">إرسال ⏎</button>\n</div>\n</form>\n")
+        s.push("<form method=\"post\" action=\"/agent/${conv.uuid}/chat\" id=\"agentForm\" style=\"border-top:1px solid var(--b);padding:12px\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<div style=\"display:flex;align-items:flex-end;gap:8px;border:1px solid var(--b);background:var(--card2);padding:8px\">\n<label title=\"رفع صورة فاتورة أو إيصال\" style=\"width:36px;height:36px;display:grid;place-items:center;border:1px solid var(--b);color:var(--t3);cursor:pointer;flex-shrink:0\">\n<svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><rect x=\"2\" y=\"4\" width=\"16\" height=\"12\" rx=\"1.5\"/><path d=\"M2 13l4-4 4 4 3-3 5 5\" stroke-linejoin=\"round\"/><circle cx=\"7\" cy=\"7.5\" r=\"1.3\" fill=\"currentColor\" stroke=\"none\"/></svg>\n<input type=\"file\" accept=\"image/jpeg,image/jpg,image/png,image/webp\" style=\"display:none\" disabled>\n</label>\n<textarea id=\"agentInput\" name=\"message\" class=\"ar\" rows=\"1\" maxlength=\"2000\" placeholder=\"اكتب سؤالك المالي هنا...\" style=\"flex:1;background:transparent;border:none;color:var(--t1);padding:6px 4px;resize:none;outline:none;font-family:inherit;font-size:.76rem;line-height:1.7\" required></textarea>\n<button class=\"btn btn-primary btn-sm\" type=\"submit\" style=\"flex-shrink:0\">\n<svg width=\"13\" height=\"13\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><path d=\"M3 10l14-7-4 14-3.5-5.5L3 10z\" stroke-linejoin=\"round\"/></svg>\nإرسال\n</button>\n</div>\n<div class=\"mono\" style=\"display:flex;justify-content:space-between;margin-top:6px;font-size:.5rem;color:var(--t4)\">\n<span>ENTER = SEND // SHIFT+ENTER = NEW LINE // 📷 = RECEIPT SCAN</span>\n<span id=\"agentCount\">0/2000</span>\n</div>\n</form>\n")
     }
     s
 }
@@ -293,6 +293,171 @@ fn message_row(m: MsgRow) -> str {
     s
 }
 
+/// هل النص أرقام فقط وطويل؟ (قيم تالفة من تسجيل قديم قرأ النصوص كأرقام)
+fn is_corrupted_digits(s: str) -> bool {
+    if s.len() < 6 || s.len() > 4096 {
+        return false
+    }
+    for i in 0..s.len() {
+        let c: u8 = s.byte(i)
+        if c < '0' || c > '9' {
+            return false
+        }
+    }
+    true
+}
+
+/// فك ترميز سلسلة أكواد عشرية (بايت لكل رمز): 3 خانات للقيم 100-255 ثم 2.
+fn decode_ascii_digits(s: str) -> str {
+    let bytes: std.Vec<u8> = std.Vec.with_capacity<u8>(64)
+    let i: u64 = 0
+    while i + 2 < s.len() {
+        let tri: str = s[i..i + 3].clone()
+        let tv: i64 = std.num.parse_i64(tri) ?? 999
+        if tv >= 100 && tv <= 255 {
+            bytes.push(tv.to_u8())
+            i += 3
+        } else {
+            let du: str = s[i..i + 2].clone()
+            let dv: i64 = std.num.parse_i64(du) ?? 999
+            if dv >= 10 && dv <= 99 {
+                bytes.push(dv.to_u8())
+                i += 2
+            } else {
+                break
+            }
+        }
+    }
+    if i + 2 == s.len() {
+        let du: str = s[i..i + 2].clone()
+        let dv: i64 = std.num.parse_i64(du) ?? 999
+        if dv >= 10 && dv <= 99 {
+            bytes.push(dv.to_u8())
+            i += 2
+        }
+    }
+    bytes.into_str_lossy()
+}
+
+/// أسماء الأدوات المسجلة — لمطابقة الأسماء التالفة ببادئتها.
+const KNOWN_TOOLS: std.Vec<str> = ["get_today_date", "get_financial_summary", "get_account_balances", "get_top_categories", "get_budget_status", "get_recent_transactions", "get_spending_trend", "get_available_categories", "search_transactions", "get_recurring_expenses", "load_skill", "remember_fact", "create_chart", "propose_action", "create_transaction", "create_category", "create_budget", "update_transaction", "update_budget", "create_recurring_rule"]
+
+/// إصلاح اسم أداة تالف: فك الترميز ثم مطابقة أقرب أداة معروفة بالبادئة.
+fn repair_tool_name(name: str) -> str {
+    if !is_corrupted_digits(name) {
+        return name.clone()
+    }
+    let decoded: str = decode_ascii_digits(name)
+    for i in 0..KNOWN_TOOLS.len() {
+        let known: str = KNOWN_TOOLS.get(i) ?? ""
+        if known == decoded {
+            return known.clone()
+        }
+    }
+    // مطابقة بالبادئة (فقدان الدقة يشوّش وسط السلسلة لا بدايتها غالباً)
+    if decoded.len() >= 6 {
+        let prefix: str = decoded[0..6].clone()
+        for i in 0..KNOWN_TOOLS.len() {
+            let known: str = KNOWN_TOOLS.get(i) ?? ""
+            if known.len() >= 6 && known[0..6].clone() == prefix {
+                return known.clone()
+            }
+        }
+    }
+    if decoded.len() >= 4 {
+        let prefix: str = decoded[0..4].clone()
+        for i in 0..KNOWN_TOOLS.len() {
+            let known: str = KNOWN_TOOLS.get(i) ?? ""
+            if known.len() >= 4 && known[0..4].clone() == prefix {
+                return known.clone()
+            }
+        }
+    }
+    decoded
+}
+
+/// ترميز JSON للعرض مع إصلاح القيم النصية التالفة (أرقام مخزنة كنص).
+fn jv_encode_repaired(v: view std.json.Value, depth: u64) -> str {
+    let out: str = ""
+    jv_encode_repaired_into(v, depth, mut out)
+    out
+}
+
+fn jv_encode_repaired_into(v: view std.json.Value, depth: u64, mut out: str) {
+    let pad: str = ""
+    let p2v: str = ""
+    let d: u64 = 0
+    while d < depth {
+        pad.push("  ")
+        p2v.push("  ")
+        d += 1
+    }
+    let _ = p2v
+    match v {
+        .Null => out.push("null")
+        .Bool { value } => {
+            if value {
+                out.push("true")
+            } else {
+                out.push("false")
+            }
+        }
+        .Number { value } => out.push(value.text)
+        .Str { value } => {
+            let repaired: str = if is_corrupted_digits(value) {
+                decode_ascii_digits(value)
+            } else {
+                value.clone()
+            }
+            out.push("\"")
+            json_escape(mut out, repaired)
+            out.push("\"")
+        }
+        .List { items } => {
+            if items.len() == 0 {
+                out.push("[]")
+                return
+            }
+            out.push("[\n")
+            for i in 0..items.len() {
+                if i > 0 {
+                    out.push(",\n")
+                }
+                out.push(pad)
+                out.push("  ")
+                jv_encode_repaired_into(items.get(i), depth + 1, mut out)
+            }
+            out.push("\n")
+            out.push(pad)
+            out.push("]")
+        }
+        .Object { keys, values } => {
+            let n: u64 = std.num.min<u64>(keys.len(), values.len())
+            if n == 0 {
+                out.push("{}")
+                return
+            }
+            out.push("{\n")
+            for i in 0..n {
+                if i > 0 {
+                    out.push(",\n")
+                }
+                out.push(pad)
+                out.push("  \"")
+                let raw_key: str = keys.get(i)
+                let fixed_key: str = if is_corrupted_digits(raw_key) { repair_tool_name(raw_key) } else { raw_key }
+                json_escape(mut out, fixed_key)
+                out.push("\": ")
+                jv_encode_repaired_into(values.get(i), depth + 1, mut out)
+            }
+            out.push("\n")
+            out.push(pad)
+            out.push("}")
+        }
+    }
+}
+
+/// مسار الأدوات: أسماء + JSON منسق مع إصلاح القيم التالفة.
 fn tool_trail(tool_calls_json: str) -> str {
     let v: std.json.Value = std.json.Value.parse(tool_calls_json) catch { std.json.Bad { .. } => std.json.Value.Null }
     let n: u64 = v.len()
@@ -307,14 +472,15 @@ fn tool_trail(tool_calls_json: str) -> str {
     for i in 0..n {
         match v.at_view(i) {
             .Some(call) => {
-                let name: str = jv_get_str(call, "name")
+                let raw_name: str = jv_get_str(call, "name")
+                let name: str = repair_tool_name(raw_name)
                 s.push(" <span class=\"mono\" style=\"border:1px solid rgba(0,212,255,.25);color:var(--cyan);background:rgba(0,212,255,.05);padding:1px 6px;font-size:.55rem\">$name</span>")
             }
             .None => ()
         }
     }
-    s.push("</summary>\n<pre class=\"mono\" style=\"max-height:160px;overflow:auto;white-space:pre-wrap;border-top:1px solid var(--b);padding:8px 10px;font-size:.58rem;color:var(--t3)\">")
-    let details: str = jv_encode(v)
+    s.push("</summary>\n<pre class=\"mono\" style=\"max-height:180px;overflow:auto;white-space:pre-wrap;border-top:1px solid var(--b);padding:8px 10px;font-size:.58rem;color:var(--t3)\">")
+    let details: str = jv_encode_repaired(v, 0)
     s.push(esc(details))
     s.push("</pre>\n</details>\n")
     s
@@ -336,10 +502,10 @@ fn pending_action_card(a: PendingRow, csrf: str) -> str {
     let (meta_icon, meta_label): (str, str) = action_meta(a.action_type)
     let impact: std.json.Value = std.json.Value.parse(a.impact_json) catch { std.json.Bad { .. } => std.json.Value.Null }
     let s: str = "<div class=\"action-card\" style=\"flex-shrink:0;overflow:hidden;border:1px solid rgba(255,193,7,.4);background:linear-gradient(160deg, rgba(255,193,7,.06), var(--card2) 45%);border-radius:6px\">\n<div style=\"height:2px;background:linear-gradient(to right, transparent, var(--amber), transparent)\"></div>\n<div style=\"padding:16px;display:flex;flex-direction:column;gap:12px\">\n"
-    s.push("<div style=\"display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px\">\n<div style=\"display:flex;align-items:center;gap:10px\"><span style=\"width:36px;height:36px;display:flex;align-items:center;justify-content:center;border:1px solid rgba(255,193,7,.4);background:rgba(255,193,7,.1)\">$meta_icon</span>\n<div>\n<div class=\"ar\" style=\"display:flex;align-items:center;gap:6px;font-size:.78rem;font-weight:700;color:var(--amber)\">🛡 خطة عمل بانتظار موافقتك</div>\n<div class=\"ar\" style=\"font-size:.62rem;color:var(--t3);margin-top:2px\">$meta_label</div>\n</div></div>\n<span class=\"mono\" style=\"display:flex;align-items:center;gap:4px;border:1px solid rgba(255,193,7,.3);color:var(--t3);font-size:.55rem;padding:4px 8px\">⏱ تنتهي ${a.expires_at[11..16].clone()}</span>\n</div>\n")
+    s.push("<div style=\"display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px\">\n<div style=\"display:flex;align-items:center;gap:10px\"><span style=\"width:36px;height:36px;display:flex;align-items:center;justify-content:center;border:1px solid rgba(255,193,7,.4);background:rgba(255,193,7,.1)\">$meta_icon</span>\n<div>\n<div class=\"ar\" style=\"display:flex;align-items:center;gap:6px;font-size:.78rem;font-weight:700;color:var(--amber)\">🛡 خطة عمل بانتظار موافقتك</div>\n<div class=\"ar\" style=\"font-size:.62rem;color:var(--t3);margin-top:2px\">$meta_label</div>\n</div></div>\n<span class=\"mono pending-countdown\" data-expires=\"${a.expires_at.clone()}\">⏱ <span class=\"cd-val\">…</span></span>\n</div>\n")
     // تفاصيل الأثر حسب النوع
     s.push(impact_details(a, impact))
-    s.push("<div style=\"display:flex;flex-wrap:wrap;gap:8px;padding-top:4px\">\n<form method=\"post\" action=\"/agent/actions/${a.token}/approve\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<button class=\"btn btn-primary btn-sm\" type=\"submit\">✓ أوافق ونفّذ</button>\n</form>\n<form method=\"post\" action=\"/agent/actions/${a.token}/reject\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<button class=\"btn btn-sm\" type=\"submit\" style=\"border-color:var(--red);color:var(--red)\">✕ إلغاء</button>\n</form>\n</div>\n</div>\n</div>\n")
+    s.push("<div style=\"display:flex;flex-wrap:wrap;gap:8px;padding-top:4px\">\n<form method=\"post\" action=\"/agent/actions/${a.token}/approve\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<button class=\"btn btn-primary btn-sm\" type=\"submit\" style=\"box-shadow:0 0 16px color-mix(in srgb,var(--green) 27%,transparent)\">✓ تأكيد التنفيذ</button>\n</form>\n<form method=\"post\" action=\"/agent/actions/${a.token}/reject\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<button class=\"btn btn-sm\" type=\"submit\" style=\"border-color:color-mix(in srgb,var(--red) 33%,transparent);color:var(--red)\">✕ إلغاء</button>\n</form>\n<span class=\"ar\" style=\"margin-inline-start:auto;font-size:.6rem;color:var(--t4)\">لن يُنفَّذ أي شيء بدون موافقتك الصريحة.</span>\n</div>\n</div>\n</div>\n")
     s
 }
 
