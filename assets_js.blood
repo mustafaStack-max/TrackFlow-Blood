@@ -241,6 +241,101 @@ pub const APP_JS: str = r###"(function () {
     if (hidden) { hidden.value = sw && sw.classList.contains("on") ? "1" : "0"; }
   };
 
+  /* ── درج نزول التفاصيل (DrilldownDrawer) ── */
+  var AR_MONTHS = ["ينا", "فبر", "مار", "أبر", "ماي", "يون", "يول", "غشت", "شتن", "أكت", "نون", "دجن"];
+  function arDateLabel(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
+    if (!m) { return String(iso || ""); }
+    return Number(m[3]) + " " + (AR_MONTHS[Number(m[2]) - 1] || m[2]) + " " + m[1];
+  }
+  window.tfDrillClose = function () {
+    var w = $("#drillDrawer");
+    if (w) { w.style.display = "none"; }
+    document.body.style.overflow = "";
+  };
+  window.tfDrill = function (kind, id, name, color) {
+    var wrap = $("#drillDrawer");
+    if (!wrap) { return; }
+    var params = [];
+    if (kind === "day") {
+      params.push("date=" + encodeURIComponent(id));
+    } else if (kind === "category") {
+      params.push("category=" + encodeURIComponent(id || "none"));
+      params.push("type=expense");
+    } else if (kind === "account") {
+      params.push("account=" + encodeURIComponent(id));
+    }
+    // العنوان والوصف بحسب السياق (drilldown.js في الأصل)
+    var tEl = $("#drillTitle"), sEl = $("#drillSub");
+    if (tEl && sEl) {
+      if (kind === "day") {
+        tEl.textContent = "📅 معاملات " + arDateLabel(id);
+        sEl.textContent = "كل حركات هذا اليوم — دخلًا ومصروفًا";
+      } else if (kind === "category") {
+        tEl.textContent = "🏷 فئة: " + (name || "غير مصنف");
+        sEl.textContent = "مصروف هذه الفئة ضمن الفترة المحددة";
+      } else {
+        tEl.textContent = "🏦 حساب: " + (name || "—");
+        sEl.textContent = "";
+      }
+    }
+    // رابط «عرض الكل»
+    var allBtn = $("#drillAllBtn");
+    if (allBtn) {
+      var p2 = [];
+      if (kind === "day") { p2.push("from=" + id + "&to=" + id); }
+      else if (kind === "category") { p2.push("category=" + encodeURIComponent(id || "none") + "&type=expense"); }
+      else if (kind === "account") { p2.push("account=" + encodeURIComponent(id)); }
+      allBtn.onclick = function () { window.location = "/transactions" + (p2.length ? "?" + p2.join("&") : ""); };
+    }
+    var body = $("#drillBody"), sum = $("#drillSummary");
+    if (body) { body.innerHTML = '<div class="mono" style="color:var(--t4);text-align:center;padding:40px;font-size:.7rem;letter-spacing:2px">// جاري الجلب… //</div>'; }
+    if (sum) { sum.innerHTML = ""; }
+    wrap.style.display = "block";
+    document.body.style.overflow = "hidden";
+    fetch("/dashboard/transactions?" + params.join("&")).then(function (r) { return r.json(); }).then(function (data) {
+      var txs = data.transactions || [];
+      if (sum) {
+        var fmt = function (cents) { return (cents / 100).toLocaleString("ar-MA", { minimumFractionDigits: 0, maximumFractionDigits: 2 }); };
+        var rows = [];
+        rows.push('<div><div class="mono v">' + (data.count || txs.length) + '</div><div class="l">عملية</div></div>');
+        if (data.income > 0) { rows.push('<div><div class="mono v" style="color:var(--green)" dir="ltr">+' + fmt(data.income) + '</div><div class="l">دخل</div></div>'); }
+        if (data.expense > 0) { rows.push('<div><div class="mono v" style="color:var(--red)" dir="ltr">-' + fmt(data.expense) + '</div><div class="l">مصروف</div></div>'); }
+        sum.innerHTML = rows.join("");
+      }
+      if (!body) { return; }
+      if (!txs.length) {
+        body.innerHTML = '<div class="mono" style="color:var(--t4);text-align:center;padding:40px;font-size:.7rem;letter-spacing:2px">// لا توجد معاملات في هذا السياق //</div>';
+        return;
+      }
+      body.innerHTML = "";
+      txs.forEach(function (t) {
+        var isIncome = t.type === "income";
+        var card = document.createElement("div");
+        card.className = "drill-card";
+        card.innerHTML =
+          '<div style="flex:1;min-width:0">' +
+          '<div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline">' +
+          '<span style="font-size:.82rem;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + (t.description || "—") + "</span>" +
+          '<span class="mono" style="font-weight:700;flex-shrink:0;color:' + (isIncome ? "var(--green)" : "var(--red)") + '" dir="ltr">' + (isIncome ? "+" : "-") + t.amount + "</span>" +
+          "</div>" +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;align-items:center">' +
+          '<span class="cat-chip" style="color:' + (t.category_color || "var(--t3)") + '">' + t.category + "</span>" +
+          '<span class="mono" style="font-size:.62rem;color:var(--cyan)">' + t.account + "</span>" +
+          '<span class="mono" style="font-size:.62rem;color:var(--t4)" dir="ltr">' + t.date + " · " + t.time + "</span>" +
+          "</div></div>";
+        body.appendChild(card);
+      });
+    }).catch(function () {
+      if (body) {
+        body.innerHTML = '<div style="padding:16px;border:1px solid rgba(255,92,92,.27);background:rgba(255,92,92,.05);text-align:center;color:var(--red);font-size:.75rem">تعذّر جلب المعاملات — تحقق من الاتصال وأعد المحاولة.</div>';
+      }
+    });
+  };
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") { tfDrillClose(); }
+  });
+
   /* ── إضافة سريعة ── */
   window.tfQuickAdd = function (mode) {
     $$("[data-qa-mode]").forEach(function (el) {

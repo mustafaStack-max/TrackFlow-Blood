@@ -91,7 +91,7 @@ fn wealth_series(user_id: i64, start: str, end: str) -> std.Vec<FlowPoint> needs
         let ds: str = std.time.format_date(d)
         let after: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(CASE type WHEN 'income' THEN amount_cents ELSE -amount_cents END), 0) FROM transactions WHERE user_id = ? AND deleted_at IS NULL AND transaction_date > ?", [sql.int(user_id), sql.text(ds)])?
         let bal: i64 = current_balance - after
-        points.push(FlowPoint { label: ds[5..10].clone(), income_cents: bal, expense_cents: bal })
+        points.push(FlowPoint { label: ds[5..10].clone(), date: ds, income_cents: bal, expense_cents: bal })
         i -= steps
     }
     points
