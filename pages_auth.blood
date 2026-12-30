@@ -29,7 +29,7 @@ fn guest_field(label: str, name: str, ftype: str, value: str, placeholder: str, 
     let dir_attr: str = if dir_ltr { " dir=\"ltr\" style=\"text-align:start\"" } else { "" }
     let v: str = esc(value)
     let ph: str = esc(placeholder)
-    "<div class=\"gfield\"><label>//$label</label><div class=\"gi\"><span class=\"fic\">$icon_svg</span><input type=\"$ftype\" name=\"$name\" value=\"$v\" placeholder=\"$ph\"$dir_attr required>$err_html</div></div>"
+    "<div class=\"gfield\"><label>// $label</label><div class=\"gi\"><span class=\"fic\">$icon_svg</span><input type=\"$ftype\" name=\"$name\" value=\"$v\" placeholder=\"$ph\"$dir_attr required>$err_html</div></div>"
 }
 
 fn icon_mail() -> str {
@@ -44,16 +44,30 @@ fn icon_user_sm() -> str {
     "<svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\"><circle cx=\"10\" cy=\"7\" r=\"3.5\"/><path d=\"M3.5 17c.8-3.2 3.4-5 6.5-5s5.7 1.8 6.5 5\" stroke-linecap=\"round\"/></svg>"
 }
 
+fn icon_eye() -> str {
+    "<svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\"><path d=\"M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z\" stroke-linejoin=\"round\"/><circle cx=\"10\" cy=\"10\" r=\"2.2\"/></svg>"
+}
+
+fn icon_eye_off() -> str {
+    "<svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\"><path d=\"M4 4l12 12M9.5 5.6c.2 0 .4-.1.5-.1 5 0 8 4.5 8 4.5a15.4 15.4 0 0 1-2.3 2.7M6.2 6.8A13.6 13.6 0 0 0 2 10s3 4.5 8 4.5c1 0 2-.2 2.9-.5\" stroke-linecap=\"round\"/><path d=\"M8.8 8.9a2.2 2.2 0 0 0 3 3\" stroke-linecap=\"round\"/></svg>"
+}
 pub fn page_login(q: str, ctx: Ctx) -> http.Response needs { std.sys.Clock } {
     if ctx.user is .Some {
         return redirect("/dashboard")
     }
     let err: str = q_param(q, "err")
+    let status: str = q_param(q, "status")
+    let status_html: str = if status.len() > 0 {
+        "<div class=\"ar status-ok\">$status</div>\n"
+    } else {
+        ""
+    }
     let mail_ic: str = icon_mail()
     let lock_ic: str = icon_lock()
+    let eye_ic: str = icon_eye()
     let f_email: str = guest_field("البريد الإلكتروني", "email", "email", "", "you@trackflow.ma", err, mail_ic, true)
     let f_pass: str = guest_field("كلمة المرور", "password", "password", "", "••••••••", "", lock_ic, true)
-    let body: str = "<div class=\"gform-h\"><div class=\"t\">تسجيل <span class=\"hl\">الدخول</span></div><div class=\"s\">// ACCESS YOUR FINANCIAL TERMINAL</div></div>\n<form method=\"POST\" action=\"/login\">\n$f_email\n<div class=\"gfield\"><label>// كلمة المرور</label><div class=\"gi\"><span class=\"fic\">$lock_ic</span><input type=\"password\" name=\"password\" id=\"loginPass\" placeholder=\"••••••••\" dir=\"ltr\" style=\"text-align:start\" required><button type=\"button\" class=\"eye-btn\" onclick=\"tfTogglePass('loginPass', this)\" title=\"إظهار كلمة المرور\">$lock_ic</button></div></div>\n<div class=\"remember\">\n<label class=\"lbl\" onclick=\"tfToggleRemember(this)\"><span class=\"sw\"><i></i></span>تذكرني</label>\n<a href=\"/login\" style=\"color:var(--cyan);font-size:.7rem\">نسيت كلمة المرور؟</a>\n</div>\n<button class=\"btn-term\" type=\"submit\">\n<svg width=\"14\" height=\"14\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><path d=\"M12 3H4v14h8M8 10h9M14 6.5L17.5 10 14 13.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>\n// تسجيل الدخول //</button>\n</form>\n<div class=\"g-link-row\">ليس لديك حساب؟ <a href=\"/register\" style=\"color:var(--green)\">أنشئ حسابًا جديدًا</a></div>"
+    let body: str = "<div class=\"gform-h\"><div class=\"t\">تسجيل <span class=\"hl\">الدخول</span></div><div class=\"s\">// ACCESS YOUR FINANCIAL TERMINAL</div></div>\n<form method=\"POST\" action=\"/login\">\n$status_html\n$f_email\n<div class=\"gfield\"><label>// كلمة المرور</label><div class=\"gi\"><span class=\"fic\">$lock_ic</span><input type=\"password\" name=\"password\" id=\"loginPass\" placeholder=\"••••••••\" dir=\"ltr\" style=\"text-align:start\" required><button type=\"button\" class=\"eye-btn\" onclick=\"tfTogglePass('loginPass', this)\" title=\"إظهار كلمة المرور\">$eye_ic</button></div></div>\n<div class=\"remember\">\n<label class=\"lbl\" onclick=\"tfToggleRemember(this)\"><span class=\"sw\"><i></i></span>تذكرني</label>\n<a href=\"/forgot-password\" style=\"color:var(--cyan);font-size:.7rem\">نسيت كلمة المرور؟</a>\n</div>\n<button class=\"btn-term\" type=\"submit\">\n<svg width=\"14\" height=\"14\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><path d=\"M12 3H4v14h8M8 10h9M14 6.5L17.5 10 14 13.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>\n// تسجيل الدخول //</button>\n</form>\n<div class=\"g-link-row\">ليس لديك حساب؟ <a href=\"/register\" style=\"color:var(--green)\">أنشئ حسابًا جديدًا</a></div>"
     html_response(200, auth_shell("تسجيل الدخول", body))
 }
 
@@ -97,6 +111,7 @@ pub fn page_register(q: str, ctx: Ctx) -> http.Response needs { std.sys.Clock } 
     let user_ic: str = icon_user_sm()
     let mail_ic: str = icon_mail()
     let lock_ic: str = icon_lock()
+    let eye_ic: str = icon_eye()
     let f_user: str = guest_field("اسم المستخدم", "username", "text", "", "مثال: youssef", "", user_ic, false)
     let f_email: str = guest_field("البريد الإلكتروني", "email", "email", "", "you@trackflow.ma", "", mail_ic, true)
     let err_div: str = if err.len() > 0 {
@@ -105,8 +120,8 @@ pub fn page_register(q: str, ctx: Ctx) -> http.Response needs { std.sys.Clock } 
     } else {
         ""
     }
-    let f_pass: str = "<div class=\"gfield\"><label>// كلمة المرور</label><div class=\"gi\"><span class=\"fic\">$lock_ic</span><input type=\"password\" name=\"password\" id=\"regPass\" placeholder=\"••••••••\" dir=\"ltr\" style=\"text-align:start\" required oninput=\"tfPwStrength()\"><button type=\"button\" class=\"eye-btn\" onclick=\"tfTogglePass('regPass', this)\" title=\"إظهار كلمة المرور\">$lock_ic</button></div><div class=\"pw-strength\" id=\"pwStrength\" style=\"display:none\"><i></i><i></i><i></i><i></i><span class=\"lbl\"></span></div></div>"
-    let f_pass2: str = "<div class=\"gfield\"><label>// تأكيد كلمة المرور</label><div class=\"gi\"><span class=\"fic\">$lock_ic</span><input type=\"password\" name=\"password_confirmation\" id=\"regPass2\" placeholder=\"••••••••\" dir=\"ltr\" style=\"text-align:start\" required oninput=\"tfPwMatch()\"><button type=\"button\" class=\"eye-btn\" onclick=\"tfTogglePass('regPass2', this)\" title=\"إظهار التأكيد\">$lock_ic</button></div><div class=\"pw-match\" id=\"pwMatch\" style=\"display:none\">✓ كلمتا المرور متطابقتان</div>$err_div</div>"
+    let f_pass: str = "<div class=\"gfield\"><label>// كلمة المرور</label><div class=\"gi\"><span class=\"fic\">$lock_ic</span><input type=\"password\" name=\"password\" id=\"regPass\" placeholder=\"••••••••\" dir=\"ltr\" style=\"text-align:start\" required oninput=\"tfPwStrength()\"><button type=\"button\" class=\"eye-btn\" onclick=\"tfTogglePass('regPass', this)\" title=\"إظهار كلمة المرور\">$eye_ic</button></div><div class=\"pw-strength\" id=\"pwStrength\" style=\"display:none\"><i></i><i></i><i></i><i></i><span class=\"lbl\"></span></div></div>"
+    let f_pass2: str = "<div class=\"gfield\"><label>// تأكيد كلمة المرور</label><div class=\"gi\"><span class=\"fic\">$lock_ic</span><input type=\"password\" name=\"password_confirmation\" id=\"regPass2\" placeholder=\"••••••••\" dir=\"ltr\" style=\"text-align:start\" required oninput=\"tfPwMatch()\"><button type=\"button\" class=\"eye-btn\" onclick=\"tfTogglePass('regPass2', this)\" title=\"إظهار التأكيد\">$eye_ic</button></div><div class=\"pw-match\" id=\"pwMatch\" style=\"display:none\">✓ كلمتا المرور متطابقتان</div>$err_div</div>"
     let body: str = "<div class=\"gform-h\"><div class=\"t\">إنشاء <span class=\"hl\">حساب</span></div><div class=\"s\">// START YOUR FINANCIAL JOURNEY</div></div>\n<form method=\"POST\" action=\"/register\">\n$f_user\n$f_email\n$f_pass\n$f_pass2\n<button class=\"btn-term\" type=\"submit\" style=\"margin-top:6px\">\n<svg width=\"14\" height=\"14\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><path d=\"M10 4v12M4 10h12\" stroke-linecap=\"round\"/></svg>\n// إنشاء الحساب //</button>\n</form>\n<div class=\"g-link-row\">لديك حساب بالفعل؟ <a href=\"/login\" style=\"color:var(--cyan)\">تسجيل الدخول</a></div>"
     html_response(200, auth_shell("إنشاء حساب", body))
 }
@@ -139,6 +154,100 @@ pub fn handle_register(req: http.Request, ctx: Ctx) -> http.Response
         AuthError.TooManyTries => { let m: str = auth_error_msg(AuthError.TooManyTries); redirect("/register?err=$m") }
         e => fail e
     }
+}
+
+
+/// GET /forgot-password — ForgotPassword.jsx.
+pub fn page_forgot_password(q: str, ctx: Ctx) -> http.Response needs { std.sys.Clock } {
+    if ctx.user is .Some {
+        return redirect("/dashboard")
+    }
+    let status: str = q_param(q, "status")
+    let err: str = q_param(q, "err")
+    let mail_ic: str = icon_mail()
+    let key_ic: str = "<svg width=\"22\" height=\"22\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\"><circle cx=\"7\" cy=\"10\" r=\"4\"/><path d=\"M11 10h7M15 10v3M18 10v2\" stroke-linecap=\"round\"/></svg>"
+    let send_ic: str = "<svg width=\"14\" height=\"14\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\"><path d=\"M18 2L9 11M18 2l-6 16-3-7-7-3 16-6z\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+    let status_html: str = if status.len() > 0 {
+        "<div class=\"ar status-ok\">✓ $status</div>\n"
+    } else {
+        ""
+    }
+    let err_html: str = if err.len() > 0 {
+        let e: str = esc(err)
+        "<div class=\"ar status-err\">$e</div>\n"
+    } else {
+        ""
+    }
+    let body: str = "<div class=\"gform-h\" style=\"text-align:center\"><div style=\"margin:0 auto 16px;width:fit-content;border:1px solid rgba(0,230,118,.35);background:rgba(0,230,118,.05);color:var(--green);padding:12px;display:inline-flex\">$key_ic</div><div class=\"t\">استعادة <span class=\"hl\">كلمة المرور</span></div><div class=\"s\">// PASSWORD RECOVERY</div></div>\n<p class=\"ar g-desc\">نسيت كلمة المرور؟ لا مشكلة. أدخل بريدك الإلكتروني وسنرسل لك رابطًا آمنًا يتيح لك اختيار كلمة جديدة.</p>\n$status_html$err_html<form method=\"POST\" action=\"/forgot-password\">\n<div class=\"gfield\"><label>// البريد الإلكتروني</label><div class=\"gi\"><span class=\"fic\">$mail_ic</span><input type=\"email\" name=\"email\" placeholder=\"you@trackflow.ma\" dir=\"ltr\" style=\"text-align:start\" required autofocus></div></div>\n<button class=\"btn-term\" type=\"submit\" style=\"margin-top:6px\">$send_ic\n// إرسال رابط الاستعادة //</button>\n</form>\n<div class=\"g-link-row\">تذكرت كلمة المرور؟ <a href=\"/login\" style=\"color:var(--cyan)\">تسجيل الدخول</a></div>"
+    html_response(200, auth_shell("استعادة كلمة المرور", body))
+}
+
+/// POST /forgot-password — توليد رمز الاستعادة (PasswordResetLinkController@store).
+pub fn handle_forgot_password(req: http.Request, ctx: Ctx) -> http.Response
+    needs { sql.Db, std.sys.Clock, std.sys.Random }
+    fails { sql.Error, std.os.Errno }
+{
+    let pairs: std.Vec<(str, str)> = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+    let email: str = form_str(pairs, "email").trim()
+    if email.len() == 0 || !email.contains("@") {
+        return redirect("/forgot-password?err=البريد+الإلكتروني+غير+صالح")
+    }
+    let known: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM users WHERE email = ? AND deleted_at IS NULL", [sql.text(email)])?
+    // نفس سلوك الأصل: لا نكشف وجود البريد — الرسالة نفسها دائماً
+    if known > 0 {
+        let token: str = uuid_v4()?
+        let stamp: str = now_stamp()
+        let _ = sql.exec("DELETE FROM password_resets WHERE email = ?", [sql.text(email)])?
+        let _ = sql.exec("INSERT INTO password_resets(email, token, created_at) VALUES(?, ?, ?)", [sql.text(email), sql.text(token), sql.text(stamp)])?
+    }
+    redirect("/forgot-password?status=تم+إرسال+رابط+استعادة+كلمة+المرور.")
+}
+
+/// GET /reset-password/{token} — ResetPassword.jsx (نموذج Breeze الافتراضي).
+pub fn page_reset_password(req: http.Request, q: str, ctx: Ctx) -> http.Response needs { std.sys.Clock } {
+    if ctx.user is .Some {
+        return redirect("/dashboard")
+    }
+    let path: str = std.bytes.to_str(req.path()) ?? ""
+    let token: str = if path.len() > 16 { path[16..path.len()].clone() } else { "".clone() }
+    let email: str = q_param(q, "email")
+    let err: str = q_param(q, "err")
+    let err_html: str = if err.len() > 0 {
+        let e: str = esc(err)
+        "<div class=\"ar status-err\">$e</div>\n"
+    } else {
+        ""
+    }
+    let email_esc: str = esc(email)
+    let token_esc: str = esc(token)
+    let body: str = "<div class=\"gform-h\"><div class=\"t\">Reset <span class=\"hl\">Password</span></div><div class=\"s\">// PASSWORD RECOVERY</div></div>\n$err_html<form method=\"POST\" action=\"/reset-password\">\n<input type=\"hidden\" name=\"token\" value=\"$token_esc\">\n<div class=\"gfield\"><label>// Email</label><div class=\"gi\"><input type=\"email\" name=\"email\" value=\"$email_esc\" dir=\"ltr\" style=\"text-align:start\" required autofocus></div></div>\n<div class=\"gfield\"><label>// Password</label><div class=\"gi\"><input type=\"password\" name=\"password\" dir=\"ltr\" style=\"text-align:start\" required></div></div>\n<div class=\"gfield\"><label>// Confirm Password</label><div class=\"gi\"><input type=\"password\" name=\"password_confirmation\" dir=\"ltr\" style=\"text-align:start\" required></div></div>\n<button class=\"btn-term\" type=\"submit\" style=\"margin-top:6px\">Reset Password</button>\n</form>"
+    html_response(200, auth_shell("Reset Password", body))
+}
+
+/// POST /reset-password — NewPasswordController@store.
+pub fn handle_reset_password(req: http.Request, ctx: Ctx) -> http.Response
+    needs { sql.Db, crypto.Crypto, std.sys.Clock, std.sys.Random }
+    fails { sql.Error, crypto.Error, std.os.Errno }
+{
+    let pairs: std.Vec<(str, str)> = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+    let token: str = form_str(pairs, "token")
+    let email: str = form_str(pairs, "email").trim()
+    let password: str = form_str(pairs, "password")
+    let confirm: str = form_str(pairs, "password_confirmation")
+    if password.len() < 8 {
+        return redirect("/reset-password/$token?email=$email&err=كلمة+المرور+يجب+أن+تكون+8+أحرف+على+الأقل")
+    }
+    if password != confirm {
+        return redirect("/reset-password/$token?email=$email&err=تأكيد+كلمة+المرور+غير+مطابق")
+    }
+    let valid: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM password_resets WHERE email = ? AND token = ?", [sql.text(email), sql.text(token)])?
+    if valid == 0 {
+        return redirect("/forgot-password?err=رابط+الاستعادة+غير+صالح+أو+منتهي")
+    }
+    let hashed: str = hash_password(password)?
+    let _ = sql.exec("UPDATE users SET password = ?, updated_at = ? WHERE email = ? AND deleted_at IS NULL", [sql.text(hashed), sql.text(now_stamp()), sql.text(email)])?
+    let _ = sql.exec("DELETE FROM password_resets WHERE email = ?", [sql.text(email)])?
+    redirect("/login?status=تم+إعادة+تعيين+كلمة+المرور.")
 }
 
 pub fn user_id_by_email(email: str) -> i64 needs { sql.Db } fails { sql.Error } {

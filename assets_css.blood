@@ -402,6 +402,9 @@ body:not(.priv-off) .priv::after { content: "•••••"; position: absolut
 .guest-back a:hover { color: var(--green); }
 
 /* ── حقول نماذج الضيوف ── */
+.status-ok { border: 1px solid rgba(0,230,118,.35); color: var(--green); background: rgba(0,230,118,.05); padding: 10px; font-size: .72rem; margin-bottom: 14px; }
+.status-err { border: 1px solid rgba(255,92,92,.35); color: var(--red); background: rgba(255,92,92,.05); padding: 10px; font-size: .72rem; margin-bottom: 14px; }
+.g-desc { border: 1px solid var(--b); color: var(--t3); background: var(--card2); padding: 12px; font-size: .75rem; line-height: 1.8; margin-bottom: 20px; }
 .gfield { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
 .gfield > label { font-family: "Share Tech Mono", monospace; font-size: .6rem; letter-spacing: 2px; color: var(--t4); }
 .gi { position: relative; }

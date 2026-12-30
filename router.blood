@@ -76,6 +76,10 @@ fn dispatch(req: http.Request, ctx: Ctx) -> http.Response
         3u32 => page_register(q, ctx)
         4u32 => handle_register(req, ctx)?
         5u32 => handle_logout(req, ctx)?
+        106u32 => page_forgot_password(q, ctx)
+        137u32 => handle_forgot_password(req, ctx)?
+        114u32 => page_reset_password(req, q, ctx)
+        124u32 => handle_reset_password(req, ctx)?
         10u32 => {
             if require_login(ctx) is .Some(r) {
                 return r
@@ -462,6 +466,10 @@ pub layer TrackApp: http.App
         b.add_endpoint(http.get_route("/register"), 3u32)?
         b.add_endpoint(http.post_route("/register"), 4u32)?
         b.add_endpoint(http.post_route("/logout"), 5u32)?
+        b.add_endpoint(http.get_route("/forgot-password"), 106u32)?
+        b.add_endpoint(http.post_route("/forgot-password"), 137u32)?
+        b.add_endpoint(http.get_route("/reset-password/{token}"), 114u32)?
+        b.add_endpoint(http.post_route("/reset-password"), 124u32)?
         b.add_endpoint(http.get_route("/dashboard"), 10u32)?
         b.add_endpoint(http.get_route("/transactions"), 8u32)?
         b.add_endpoint(http.post_route("/transactions"), 9u32)?
@@ -537,7 +545,9 @@ pub layer TrackApp: http.App
             }
             let ctx: Ctx = Ctx { session, user }
             // التحقق من CSRF لكل طلب يغيّر الحالة (عدا الدخول والتسجيل)
-            if m != "GET" && m != "HEAD" && req.route_id() != 2u32 && req.route_id() != 4u32 {
+            // مسارات الضيف بلا جلسة: الدخول والتسجيل واستعادة كلمة المرور
+            let guest_post: bool = req.route_id() == 2u32 || req.route_id() == 4u32 || req.route_id() == 137u32 || req.route_id() == 124u32
+            if m != "GET" && m != "HEAD" && !guest_post {
                 match ctx.session {
                     .Some(s) => {
                         if !check_csrf(req, s) {

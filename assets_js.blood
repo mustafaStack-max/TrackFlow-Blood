@@ -212,6 +212,48 @@ pub const APP_JS: str = r###"(function () {
   }
   if ($("#notifPop")) { setTimeout(pollNotifications, 1200); }
 
+  /* ── صفحات المصادقة: عين كلمة المرور + قوة/تطابق + تذكرني ── */
+  var EYE_ON = '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z" stroke-linejoin="round"/><circle cx="10" cy="10" r="2.2"/></svg>';
+  var EYE_OFF = '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 4l12 12M9.5 5.6c.2 0 .4-.1.5-.1 5 0 8 4.5 8 4.5a15.4 15.4 0 0 1-2.3 2.7M6.2 6.8A13.6 13.6 0 0 0 2 10s3 4.5 8 4.5c1 0 2-.2 2.9-.5" stroke-linecap="round"/><path d="M8.8 8.9a2.2 2.2 0 0 0 3 3" stroke-linecap="round"/></svg>';
+  window.tfTogglePass = function (id, btn) {
+    var inp = document.getElementById(id);
+    if (!inp) { return; }
+    var show = inp.type === "password";
+    inp.type = show ? "text" : "password";
+    if (btn) {
+      btn.innerHTML = show ? EYE_OFF : EYE_ON;
+      btn.classList.toggle("on", show);
+      btn.title = show ? "إخفاء كلمة المرور" : "إظهار كلمة المرور";
+    }
+  };
+  window.tfPwStrength = function () {
+    var inp = document.getElementById("regPass"), box = document.getElementById("pwStrength");
+    if (!inp || !box) { return; }
+    var v = inp.value;
+    var bars = box.querySelectorAll("i");
+    var lbl = box.querySelector(".lbl");
+    var score = 0;
+    if (v.length >= 8) { score += 1; }
+    if (/[A-Z]/.test(v) && /[a-z]/.test(v)) { score += 1; }
+    if (/\d/.test(v)) { score += 1; }
+    if (/[^A-Za-z0-9]/.test(v) || v.length >= 14) { score += 1; }
+    box.style.display = v.length > 0 ? "flex" : "none";
+    bars.forEach(function (b, i) { b.style.opacity = i < score ? "1" : ".2"; });
+    var names = ["ضعيفة", "مقبولة", "متوسطة", "قوية", "قوية جداً"];
+    if (lbl) { lbl.textContent = v.length > 0 ? names[score] : ""; }
+  };
+  window.tfPwMatch = function () {
+    var p1 = document.getElementById("regPass"), p2 = document.getElementById("regPass2"), m = document.getElementById("pwMatch");
+    if (!p1 || !p2 || !m) { return; }
+    m.style.display = p2.value.length > 0 && p1.value === p2.value ? "block" : "none";
+  };
+  window.tfToggleRemember = function (el) {
+    var sw = el.querySelector(".sw");
+    var hidden = el.querySelector("input[type=hidden]");
+    var on = sw.classList.toggle("on");
+    if (hidden) { hidden.value = on ? "1" : "0"; }
+  };
+
   /* ── البحث الشامل (Ctrl+K) — مثل useGlobalSearch + AuthenticatedLayout ── */
   function csrf() {
     var m = document.querySelector('meta[name="csrf"]');
