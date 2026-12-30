@@ -26,7 +26,7 @@ pub fn page_settings(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.D
     let stats: NavStats = nav_stats(user.id)?
     let (flash, flash_type): (str, str) = flash_of(ctx)
     let content: str = build_settings_page(csrf)
-    let page: str = app_shell("/settings", "الإعدادات", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)
+    let page: str = app_shell("/settings", "الإعدادات", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)?
     html_response(200, page)
 }
 
@@ -67,7 +67,7 @@ pub fn page_profile(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.Db
     let stats: NavStats = nav_stats(user.id)?
     let (flash, flash_type): (str, str) = flash_of(ctx)
     let content: str = build_profile_page(user, csrf)
-    let page: str = app_shell("/profile", "الملف الشخصي", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)
+    let page: str = app_shell("/profile", "الملف الشخصي", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)?
     html_response(200, page)
 }
 

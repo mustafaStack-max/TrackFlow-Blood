@@ -113,8 +113,11 @@ fn accounts_txt(n: i64) -> str {
     if n == 0 { "لا حسابات" } else if n == 1 { "حساب واحد" } else if n == 2 { "حسابان" } else { "$n حسابات" }
 }
 
-/// الهيكل الكامل للصفحات الداخلية (الشريط الجانبي + الرأس + المحتوى).
-pub fn app_shell(active: str, title: str, user: UserInfo, net_worth_cents: i64, accounts_count: i64, tx_count: i64, csrf: str, flash: str, flash_type: str, content: str) -> str {
+/// الهيكل الكامل للصفحات الداخلية (الشريط الجانبي + الرأس + المحتوى + الإضافة السريعة).
+pub fn app_shell(active: str, title: str, user: UserInfo, net_worth_cents: i64, accounts_count: i64, tx_count: i64, csrf: str, flash: str, flash_type: str, content: str) -> str
+    needs { sql.Db }
+    fails { sql.Error }
+{
     let flash_html: str = if flash.len() > 0 {
         let cls: str = if flash_type == "err" { "toast err" } else { "toast" }
         let f: str = esc(flash)
@@ -151,15 +154,57 @@ pub fn app_shell(active: str, title: str, user: UserInfo, net_worth_cents: i64, 
     let search_ic: str = icon("search")
     let bell_ic: str = icon("bell")
     let plus_ic: str = icon("plus")
+    let swap_ic: str = icon("swap")
     let sun_ic: str = icon("sun")
     let eye_ic: str = icon("eye")
     let collapse_ic: str = icon("collapse")
-    s.push("<button class=\"icon-btn tb-burger\" onclick=\"tfToggleSidebar()\" title=\"القائمة\">$menu_ic</button>\n<div class=\"tb-search\" onclick=\"tfPalette()\">$search_ic<span>ابحث في كل شيء…</span><kbd>Ctrl K</kbd></div>\n<div class=\"tb-actions\">\n<button class=\"icon-btn\" onclick=\"tfPalette()\" title=\"بحث\">$search_ic</button>\n<div style=\"position:relative\">\n<button class=\"icon-btn\" onclick=\"tfBell()\" title=\"التنبيهات\">$bell_ic<span class=\"dot\" id=\"bellDot\" style=\"display:none\"></span></button>\n<div class=\"notif-pop\" id=\"notifPop\" style=\"display:none\">\n<div style=\"display:flex;justify-content:space-between;align-items:center;padding:6px 10px\">\n<strong style=\"font-size:.85rem\">التنبيهات</strong>\n<button class=\"btn btn-ghost btn-sm\" onclick=\"tfReadAll()\">قراءة الكل</button>\n</div>\n<div id=\"notifList\"></div>\n</div>\n</div>\n<button class=\"icon-btn tb-add\" onclick=\"tfQuickAdd('expense')\" title=\"إضافة سريعة\">$plus_ic</button>\n<button class=\"icon-btn\" onclick=\"tfToggleTheme()\" title=\"تبديل الثيم\">$sun_ic</button>\n<button class=\"icon-btn\" onclick=\"tfTogglePrivacy()\" data-privacy-btn title=\"إظهار/إخفاء المبالغ\">$eye_ic</button>\n<button class=\"icon-btn\" onclick=\"tfToggleSidebar()\" title=\"تصغير الشريط\">$collapse_ic</button>\n</div>\n</div>\n<div class=\"page\">\n")
+    s.push("<button class=\"icon-btn tb-burger\" onclick=\"tfToggleSidebar()\" title=\"القائمة\">$menu_ic</button>\n<div class=\"tb-search\" onclick=\"tfPalette()\">$search_ic<span>ابحث عن معاملة، حساب أو تقرير...</span><kbd>CTRL K</kbd></div>\n<div class=\"tb-actions\">\n<div style=\"position:relative\">\n<button class=\"icon-btn\" onclick=\"tfBell()\" title=\"التنبيهات\">$bell_ic<span class=\"dot\" id=\"bellDot\" style=\"display:none\"></span></button>\n<div class=\"notif-pop\" id=\"notifPop\" style=\"display:none\">\n<div style=\"display:flex;justify-content:space-between;align-items:center;padding:6px 10px\">\n<strong style=\"font-size:.85rem\">التنبيهات</strong>\n<button class=\"btn btn-ghost btn-sm\" onclick=\"tfReadAll()\">قراءة الكل</button>\n</div>\n<div id=\"notifList\"></div>\n</div>\n</div>\n<button class=\"qa-btn\" onclick=\"tfQuickAdd('tx')\" title=\"تسجيل عملية سريعة\">$plus_ic<span class=\"lbl\">عملية سريعة</span></button>\n<button class=\"qa-btn cyan\" onclick=\"tfQuickAdd('transfer')\" title=\"تحويل بين حسابين\">$swap_ic<span class=\"lbl\">تحويل</span></button>\n<button class=\"icon-btn\" onclick=\"tfToggleTheme()\" title=\"تبديل الثيم\">$sun_ic</button>\n<button class=\"icon-btn\" onclick=\"tfTogglePrivacy()\" data-privacy-btn title=\"إظهار/إخفاء المبالغ\">$eye_ic</button>\n<button class=\"icon-btn\" onclick=\"tfToggleSidebar()\" title=\"تصغير الشريط\">$collapse_ic</button>\n</div>\n</div>\n<div class=\"page\">\n")
     s.push(content)
     s.push("</div>\n</main>\n</div>\n<div class=\"palette-wrap\" id=\"palette\" style=\"display:none\">\n<div class=\"palette\">\n<div class=\"palette-in\">$search_ic<input id=\"palInp\" placeholder=\"ابحث: معاملات، حسابات، تصنيفات، أهداف…\" autocomplete=\"off\"></div>\n<div class=\"palette-res\" id=\"palRes\"></div>\n</div>\n</div>\n")
     s.push(flash_html)
-    s.push("<div class=\"overlay\" id=\"quickAddModal\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>إضافة سريعة</h3><button class=\"x-btn\" onclick=\"tfClose('quickAddModal')\">✕</button></div><div id=\"quickAddBody\" class=\"empty\"><div class=\"ic\">⚡</div>الإضافة السريعة تعمل من صفحة المعاملات</div></div></div>\n")
+    s.push(quick_add_modal_html(user.id, csrf)?)
     s.push(scripts_html())
+    s
+}
+
+/// مودال «عملية سريعة» الكامل (QuickAddTransaction.jsx): وضعا معاملة وتحويل.
+pub fn quick_add_modal_html(user_id: i64, csrf: str) -> str needs { sql.Db } fails { sql.Error } {
+    let cats: std.Vec<CategoryRow> = categories_of(user_id)?
+    let accs: std.Vec<AccountRow> = accounts_of(user_id)?
+    let csrf_input: str = if csrf.len() > 0 { "<input type=\"hidden\" name=\"_token\" value=\"$csrf\">" } else { "" }
+    // منتقي الفئات
+    let cat_sel: str = "<option value=\"\">غير مصنف</option>"
+    for i in 0..cats.len() {
+        let c: CategoryRow = cats.get(i) ?? CategoryRow { id: 0, name: "", icon: "", color_hex: "", is_system: 0, usage_90d: 0, last_used: "" }
+        cat_sel.push("<option value=\"${c.id}\" style=\"color:${c.color_hex}\">${esc(c.name)}</option>")
+    }
+    // حسابات المعاملة
+    let acc_sel: str = "<option value=\"\" disabled selected>اختر حساب</option>"
+    for i in 0..accs.len() {
+        let a: AccountRow = accs.get(i) ?? AccountRow { id: 0, uuid: "", name: "", type: "cash", balance_cents: 0, currency: "MAD", color_hex: "", is_active: 1 }
+        acc_sel.push("<option value=\"${a.id}\">${esc(a.name)}</option>")
+    }
+    // حسابات المصدر/الهدف (تحمل الرصيد لمعاينة الأثر)
+    let from_sel: str = "<option value=\"\" disabled selected>اختر حساب المصدر</option>"
+    let to_sel: str = "<option value=\"\" disabled selected>اختر حساب المستقبِل</option>"
+    for i in 0..accs.len() {
+        let a: AccountRow = accs.get(i) ?? AccountRow { id: 0, uuid: "", name: "", type: "cash", balance_cents: 0, currency: "MAD", color_hex: "", is_active: 1 }
+        let bal: str = fmt_mad(a.balance_cents)
+        from_sel.push("<option value=\"${a.id}\" data-bal=\"$bal\">${esc(a.name)} — $bal MAD</option>")
+        to_sel.push("<option value=\"${a.id}\">${esc(a.name)}</option>")
+    }
+    let pay_sel: str = ""
+    for pm in ["cash", "card", "transfer", "other"] {
+        let lbl: str = payment_method_label(pm)
+        pay_sel.push("<option value=\"$pm\">$lbl</option>")
+    }
+    let _ = pay_sel
+    let s: str = "<div class=\"overlay\" id=\"quickAddModal\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3 id=\"qaTitle\" style=\"letter-spacing:3px;display:flex;align-items:center;gap:8px;color:var(--green)\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M11.5 2L4.5 11.5h4.5L8.5 18l7-9.5h-4.5z\" stroke-linejoin=\"round\"/></svg><span id=\"qaTitleTxt\">عملية سريعة</span></h3><button class=\"x-btn\" onclick=\"tfClose('quickAddModal')\">✕</button></div>"
+    // ═══ وضع المعاملة العادية ═══
+    s.push("<form method=\"POST\" action=\"/transactions\" id=\"qaTxMode\">\n$csrf_input\n<div class=\"tx-type-toggle\">\n<button type=\"button\" class=\"tt-btn on\" data-tt=\"expense\" onclick=\"tfTxType(this,'expense')\">مصروف</button>\n<button type=\"button\" class=\"tt-btn\" data-tt=\"income\" onclick=\"tfTxType(this,'income')\">دخل</button>\n</div>\n<input type=\"hidden\" name=\"type\" value=\"expense\">\n<div class=\"form-grid\">\n<div class=\"field\"><label>// الفئة</label><select name=\"category_id\">$cat_sel</select></div>\n<div class=\"field\"><label>// الحساب</label><select name=\"account_id\" required>$acc_sel</select></div>\n</div>\n<div class=\"field\"><label>// المبلغ (MAD)</label><input name=\"amount\" placeholder=\"0.00\" inputmode=\"decimal\" required style=\"font-family:'Share Tech Mono',monospace;color:var(--red)\"></div>\n<div class=\"field\"><label>// الوصف</label><input name=\"description\" placeholder=\"مثال: تسوق أسبوعي...\"></div>\n<div class=\"form-grid\">\n<div class=\"field\"><label>// التاريخ والوقت</label><input type=\"datetime-local\" name=\"transaction_date\" required style=\"font-family:'Share Tech Mono',monospace\"></div>\n<div class=\"field\"><label>// الدفع</label><select name=\"payment_method\"><option value=\"cash\">نقدًا</option><option value=\"card\">بطاقة</option><option value=\"transfer\">تحويل</option><option value=\"other\">أخرى</option></select></div>\n</div>\n<button type=\"button\" class=\"tx-more\" onclick=\"tfToggleMore(this)\">\n<span style=\"display:flex;align-items:center;gap:8px\"><svg width=\"13\" height=\"13\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\"><path d=\"M3 6h14M3 10h14M3 14h14\" stroke-linecap=\"round\"/><circle cx=\"8\" cy=\"6\" r=\"1.8\"/><circle cx=\"13\" cy=\"10\" r=\"1.8\"/><circle cx=\"6\" cy=\"14\" r=\"1.8\"/></svg>خيارات إضافية</span>\n<svg class=\"chev\" width=\"12\" height=\"12\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M5 8l5 5 5-5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>\n</button>\n<div class=\"tx-extra\" style=\"display:none\"><div class=\"tx-extra-in\">\n<div class=\"field\"><label>ملاحظات</label><textarea name=\"notes\" rows=\"2\" placeholder=\"مثال: تفاصيل إضافية عن العملية...\"></textarea></div>\n<div class=\"field\"><label>وسوم</label><input name=\"tags\" placeholder=\"افصل بفاصلة: عمل، ضروري\"></div>\n</div></div>\n<button class=\"btn-term\" type=\"submit\">// حفظ العملية //</button>\n</form>\n")
+    // ═══ وضع التحويل ═══
+    s.push("<form method=\"POST\" action=\"/transfers\" id=\"qaTrMode\" style=\"display:none\">\n$csrf_input\n<div style=\"border:1px solid color-mix(in srgb,var(--cyan) 20%,transparent);background:color-mix(in srgb,var(--cyan) 6%,transparent);padding:10px 14px;margin-bottom:14px;font-size:.72rem;line-height:1.9;color:var(--t2)\">\nالتحويل ينقل المال بين حسابينك — يتحرك الرصيدان فورًا، <b style=\"color:var(--cyan)\">ولا يُحسب مصروفًا ولا دخلًا</b> في أي إحصائية.\n</div>\n<div class=\"field\"><label>// من حساب (المصدر)</label><select name=\"from_account_id\" id=\"qaFrom\" required onchange=\"tfQaPreview()\">$from_sel</select></div>\n<div style=\"display:flex;justify-content:center;margin:2px 0\">\n<button type=\"button\" class=\"qa-swap\" title=\"عكس الاتجاه\" onclick=\"tfSwapAccounts()\">\n<svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\"><path d=\"M3 7h12l-3-3M17 13H5l3 3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>\n</button>\n</div>\n<div class=\"field\"><label>// إلى حساب (المستقبِل)</label><select name=\"to_account_id\" id=\"qaTo\" required>$to_sel</select></div>\n<div class=\"form-grid\">\n<div class=\"field\"><label>// المبلغ (MAD)</label><input name=\"amount\" id=\"qaAmount\" placeholder=\"0.00\" inputmode=\"decimal\" required style=\"font-family:'Share Tech Mono',monospace;color:var(--cyan);font-size:1rem\" oninput=\"tfQaPreview()\"></div>\n<div class=\"field\"><label>// الرسوم</label><input name=\"fee\" id=\"qaFee\" placeholder=\"0.00\" inputmode=\"decimal\" style=\"font-family:'Share Tech Mono',monospace\" oninput=\"tfQaPreview()\"></div>\n</div>\n<div class=\"field\"><label>// الوصف</label><input name=\"description\" placeholder=\"مثال: سحب من الصرّاف...\"></div>\n<div class=\"field\"><label>// التاريخ والوقت</label><input type=\"datetime-local\" name=\"transfer_date\" required style=\"font-family:'Share Tech Mono',monospace\"></div>\n<div id=\"qaPreview\" style=\"display:none;border:1px solid color-mix(in srgb,var(--cyan) 20%,transparent);background:color-mix(in srgb,var(--cyan) 6%,transparent);padding:12px 16px\">\n<div class=\"mono\" style=\"font-size:.62rem;letter-spacing:1.5px;color:var(--t4);margin-bottom:8px\">// معاينة الأثر</div>\n<div style=\"display:flex;justify-content:space-between;font-size:.72rem\"><span style=\"color:var(--t3)\">رصيد الحساب المصدر بعد التحويل</span><b class=\"mono\" id=\"qaPreviewVal\" style=\"color:var(--t1)\" dir=\"ltr\"></b></div>\n<div id=\"qaPreviewWarn\" style=\"display:none;color:var(--red);font-size:.7rem;margin-top:6px\">⚠ الرصيد غير كافٍ.</div>\n</div>\n<button class=\"btn-term\" type=\"submit\" style=\"margin-top:12px;border-color:var(--cyan);color:var(--cyan);background:color-mix(in srgb,var(--cyan) 7%,transparent)\">// تنفيذ التحويل //</button>\n</form>\n")
+    s.push("</div></div>\n")
     s
 }
 

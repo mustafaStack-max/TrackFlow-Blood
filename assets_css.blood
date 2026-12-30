@@ -629,6 +629,25 @@ svg.chart text { font-family: "Share Tech Mono", monospace; }
 .hm-legend span { font-size: .6rem; color: var(--t3); }
 .hm-legend i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
 
+/* ── أزرار الإضافة السريعة في الشريط العلوي ── */
+.qa-btn {
+  display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 13px;
+  border: 1px solid color-mix(in srgb, var(--green) 27%, transparent);
+  color: var(--green); background: var(--trace); font-weight: 700; font-size: .72rem;
+  transition: filter .15s; border-radius: 6px; white-space: nowrap;
+}
+.qa-btn:hover { filter: brightness(1.25); }
+.qa-btn.cyan {
+  border-color: color-mix(in srgb, var(--cyan) 27%, transparent);
+  color: var(--cyan); background: color-mix(in srgb, var(--cyan) 7%, transparent);
+}
+@media (max-width: 840px) { .qa-btn .lbl { display: none; } }
+.qa-swap {
+  width: 32px; height: 32px; display: grid; place-items: center;
+  border: 1px solid var(--b); color: var(--cyan); transition: transform .3s, border-color .15s;
+}
+.qa-swap:hover { transform: rotate(180deg); border-color: var(--cyan); }
+
 /* ── شريط الإحصاءات الموحد (StatsBar) ── */
 .statsbar { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--card); border: 1px solid var(--b); overflow: hidden; margin-bottom: 16px; }
 .statsbar .cell { padding: 16px; }

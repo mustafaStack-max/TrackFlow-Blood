@@ -41,7 +41,7 @@ pub fn page_budgets(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.Db
     let stats: NavStats = nav_stats(user.id)?
     let (flash, flash_type): (str, str) = flash_of(ctx)
     let content: str = build_budgets_page(rows, cats, user.id, anchor, csrf)?
-    let page: str = app_shell("/budgets", "الميزانيات", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)
+    let page: str = app_shell("/budgets", "الميزانيات", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)?
     html_response(200, page)
 }
 

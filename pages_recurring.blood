@@ -66,7 +66,7 @@ pub fn page_recurring(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.
     let stats: NavStats = nav_stats(user.id)?
     let (flash, flash_type): (str, str) = flash_of(ctx)
     let content: str = build_recurring_page(rules, inbox, cats, accs, user.id, csrf)?
-    let page: str = app_shell("/recurring", "الالتزامات المتكررة", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)
+    let page: str = app_shell("/recurring", "الالتزامات المتكررة", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)?
     html_response(200, page)
 }
 

@@ -105,7 +105,7 @@ pub fn page_agent_index(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sq
     let stats: NavStats = nav_stats(user.id)?
     let (flash, flash_type): (str, str) = flash_of(ctx)
     let content: str = build_agent_page(user, .None, csrf)?
-    let page: str = app_shell("/agent", "المساعد المالي الذكي", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)
+    let page: str = app_shell("/agent", "المساعد المالي الذكي", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)?
     html_response(200, page)
 }
 
@@ -121,7 +121,7 @@ pub fn page_agent_show(req: http.Request, ctx: Ctx, csrf: str) -> http.Response 
     let stats: NavStats = nav_stats(user.id)?
     let (flash, flash_type): (str, str) = flash_of(ctx)
     let content: str = build_agent_page(user, .Some(conversation), csrf)?
-    let page: str = app_shell("/agent", "المساعد المالي الذكي", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)
+    let page: str = app_shell("/agent", "المساعد المالي الذكي", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)?
     html_response(200, page)
 }
 

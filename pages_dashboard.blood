@@ -23,7 +23,7 @@ pub fn page_dashboard(q: str, ctx: Ctx) -> http.Response
         .None => ("", "")
     }
     let content: str = build_dashboard(user, stats)?
-    let page: str = app_shell("/dashboard", "لوحة التحكم", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)
+    let page: str = app_shell("/dashboard", "لوحة التحكم", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)?
     html_response(200, page)
 }
 

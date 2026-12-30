@@ -338,14 +338,14 @@ pub const APP_JS: str = r###"(function () {
 
   /* ── نموذج المعاملة: تبديل النوع + خيارات إضافية ── */
   window.tfTxType = function (btn, v) {
-    var modal = btn.closest(".modal");
-    if (!modal) { return; }
-    modal.querySelectorAll(".tt-btn").forEach(function (b) {
+    var form = btn.closest("form");
+    if (!form) { return; }
+    form.querySelectorAll(".tt-btn").forEach(function (b) {
       b.classList.toggle("on", b.getAttribute("data-tt") === v);
     });
-    var hidden = modal.querySelector('[name="type"]');
+    var hidden = form.querySelector('[name="type"]');
     if (hidden) { hidden.value = v; }
-    var amt = modal.querySelector('[name="amount"]');
+    var amt = form.querySelector('[name="amount"]');
     if (amt) { amt.style.color = v === "income" ? "var(--green)" : "var(--red)"; }
   };
   window.tfToggleMore = function (btn) {
@@ -394,16 +394,51 @@ pub const APP_JS: str = r###"(function () {
     URL.revokeObjectURL(a.href);
   };
 
-  /* ── إضافة سريعة ── */
+  /* ── إضافة سريعة (QuickAddTransaction): وضعا معاملة وتحويل ── */
   window.tfQuickAdd = function (mode) {
-    $$("[data-qa-mode]").forEach(function (el) {
-      el.style.display = el.getAttribute("data-qa-mode") === mode ? "none" : "";
-    });
-    var form = $("#quickAddForm");
-    form.reset();
-    var txType = $("#qaType");
-    if (txType) { txType.value = mode === "transfer" ? "expense" : mode; }
+    var m = $("#quickAddModal");
+    if (!m) { return; }
+    var tx = $("#qaTxMode"), tr = $("#qaTrMode");
+    var isTr = mode === "transfer";
+    if (tx) { tx.style.display = isTr ? "none" : "block"; }
+    if (tr) { tr.style.display = isTr ? "block" : "none"; }
+    var title = $("#qaTitle");
+    if (title) { title.style.color = isTr ? "var(--cyan)" : "var(--green)"; }
+    var titleTxt = $("#qaTitleTxt");
+    if (titleTxt) { titleTxt.textContent = isTr ? "تحويل سريع" : "عملية سريعة"; }
+    var form = isTr ? tr : tx;
+    if (form) { form.reset(); }
     tfOpen("quickAddModal");
+  };
+  window.tfSwapAccounts = function () {
+    var a = $("#qaFrom"), b = $("#qaTo");
+    if (!a || !b) { return; }
+    var t = a.value;
+    a.value = b.value;
+    b.value = t;
+    tfQaPreview();
+  };
+  window.tfQaPreview = function () {
+    var box = $("#qaPreview");
+    var from = $("#qaFrom"), amt = $("#qaAmount"), fee = $("#qaFee");
+    if (!box || !from) { return; }
+    var opt = from.options[from.selectedIndex];
+    var bal = opt ? parseFloat(opt.getAttribute("data-bal") || "0") || 0 : 0;
+    var a = parseFloat(amt && amt.value ? amt.value : "0") || 0;
+    var f = parseFloat(fee && fee.value ? fee.value : "0") || 0;
+    var after = bal - a - f;
+    var neg = after < 0;
+    var hasAmount = amt && amt.value !== "";
+    box.style.display = hasAmount ? "block" : "none";
+    box.style.borderColor = neg ? "color-mix(in srgb, var(--red) 27%, transparent)" : "color-mix(in srgb, var(--cyan) 20%, transparent)";
+    box.style.background = neg ? "color-mix(in srgb, var(--red) 6%, transparent)" : "color-mix(in srgb, var(--cyan) 6%, transparent)";
+    var valEl = $("#qaPreviewVal");
+    if (valEl) {
+      valEl.textContent = after.toFixed(2) + " MAD";
+      valEl.style.color = neg ? "var(--red)" : "var(--t1)";
+    }
+    var warn = $("#qaPreviewWarn");
+    if (warn) { warn.style.display = neg && hasAmount ? "block" : "none"; }
   };
 
   /* ── نص النسخ الاحتياطي ── */

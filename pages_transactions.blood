@@ -43,7 +43,7 @@ pub fn page_transactions(q: str, ctx: Ctx, csrf: str) -> http.Response needs { s
     let stats: NavStats = nav_stats(user.id)?
     let (flash, flash_type): (str, str) = flash_of(ctx)
     let content: str = build_transactions_page(user.id, rows, cats, accs, f_type, f_cat, f_acc, f_from, f_to, f_text, page_num, total, csrf)?
-    let page_html: str = app_shell("/transactions", "إدارة المعاملات", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)
+    let page_html: str = app_shell("/transactions", "إدارة المعاملات", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)?
     html_response(200, page_html)
 }
 

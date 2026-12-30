@@ -36,7 +36,7 @@ pub fn page_accounts(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.D
     let active_count: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM accounts WHERE user_id = ? AND is_active = 1 AND deleted_at IS NULL", [sql.int(user.id)])?
     let (flash, flash_type): (str, str) = flash_of(ctx)
     let content: str = build_accounts_page(rows, total, active_count, csrf)
-    let page: str = app_shell("/accounts", "الحسابات", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)
+    let page: str = app_shell("/accounts", "الحسابات", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)?
     html_response(200, page)
 }
 

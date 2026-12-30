@@ -75,7 +75,7 @@ pub fn page_goals(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.Db, 
     let stats: NavStats = nav_stats(user.id)?
     let (flash, flash_type): (str, str) = flash_of(ctx)
     let content: str = build_goals_page(rows, csrf)
-    let page: str = app_shell("/goals", "الأهداف المالية", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)
+    let page: str = app_shell("/goals", "الأهداف المالية", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)?
     html_response(200, page)
 }
 
