@@ -302,7 +302,7 @@ fn build_budgets_page(rows: std.Vec<BudgetRow>, cats: std.Vec<CategoryRow>, user
             }
             let rid: str = "${r.id}"
             let edit_btn: str = "<button class=\"icon-btn\" data-open=\"budEdit$rid\" title=\"تعديل\">$gear_ic</button>"
-            let modal: str = budget_edit_modal(r, cats, csrf)
+            let modal: str = budget_edit_modal(r, cats, csrf)?
             s.push("<div class=\"bud-card\">\n<i class=\"strip\" style=\"background:$cat_color\"></i>\n<div class=\"bh\">\n<div class=\"bl\"><span class=\"cat-dot\" style=\"background:$cat_color\"></span><strong>${esc(r.category_name)}</strong>$ro_badge</div>\n<div style=\"display:flex;gap:6px;flex-shrink:0\">$edit_btn\n<form method=\"POST\" action=\"/budgets/${r.uuid}/delete\" data-confirm=\"حذف الميزانية؟\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"icon-btn del\" type=\"submit\" title=\"حذف\">\n<svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M4 5h12M8 5V3.5h4V5M6 5l.7 11h6.6L14 5M8.5 8v5M11.5 8v5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>\n</button></form>\n</div>\n</div>\n<div class=\"pbar bud-bar\" style=\"background:color-mix(in srgb,$status_color 8%,transparent);margin-bottom:8px\"><i style=\"width:$bar_w%;background:linear-gradient(90deg,$cat_color,$status_color)\"></i></div>\n<div class=\"bv\">\n<span class=\"mono\" style=\"font-weight:700\">$spent_txt2 <small style=\"color:var(--t4)\">/ $allowance_txt</small></span>\n<span class=\"mono\" style=\"font-weight:700;border:1px solid color-mix(in srgb,$status_color 33%,transparent);color:$status_color;background:color-mix(in srgb,$status_color 5%,transparent);padding:1px 8px\" dir=\"ltr\">$pct_txt — $status_lbl</span>\n</div>\n<div class=\"mono\" style=\"display:flex;justify-content:space-between;font-size:.6rem;color:var(--t3)\">\n<span>متبقي: <span class=\"priv\">$remaining_txt</span></span>\n<span>${win.days_left} يوم</span>\n</div>\n$foot_html\n</div>\n$modal\n")
         }
         s.push("</div>\n")
@@ -429,7 +429,7 @@ fn build_budgets_page(rows: std.Vec<BudgetRow>, cats: std.Vec<CategoryRow>, user
         let _ = any_exceeded
         s.push("</div>\n</div>\n</div>\n")
     }
-    let create_modal: str = budget_form_modal("budModal", "ميزانية جديدة", "/budgets", .None, cats, csrf)
+    let create_modal: str = budget_form_modal("budModal", "ميزانية جديدة", "/budgets", .None, cats, csrf)?
     s.push(create_modal)
     s
 }
@@ -463,65 +463,85 @@ fn next_month(ym: str) -> str {
     }
 }
 
-fn budget_fields(b: Option<BudgetRow>, cats: std.Vec<CategoryRow>) -> str {
-    let (amount, period, warn, crit): (str, str, str, str) = match b {
-        .Some(r) => (fmt_mad(r.amount_cents), r.period.clone(), "${r.warn_pct}", "${r.critical_pct}")
-        .None => ("", "monthly", "80", "100")
+fn budget_fields(b: Option<BudgetRow>, cats: std.Vec<CategoryRow>) -> str needs { sql.Db } fails { sql.Error } {
+    let amount: str = match b {
+        .Some(r) => fmt_mad(r.amount_cents)
+        .None => "".clone()
     }
-    let cat_sel: str = "<option value=\"\">شاملة (كل التصنيفات)</option>"
-    let _ = cat_sel
-    let cat_opts: str = "<option value=\"\">شاملة (كل التصنيفات)</option>"
-    match b {
-        .Some(r) => {
-            match r.category_id {
-                .Some(cid) => {
-                    for i in 0..cats.len() {
-                        let c: CategoryRow = cats.get(i) ?? CategoryRow {
-                            id: 0, name: "", icon: "", color_hex: "", is_system: 0, usage_90d: 0, last_used: "",
-                        }
-                        let mark: str = if c.id == cid { " selected" } else { "" }
-                        cat_opts.push("<option value=\"${c.id}\"$mark>${esc(c.name)}</option>")
-                    }
-                }
-                .None => {
-                    for i in 0..cats.len() {
-                        let c: CategoryRow = cats.get(i) ?? CategoryRow {
-                            id: 0, name: "", icon: "", color_hex: "", is_system: 0, usage_90d: 0, last_used: "",
-                        }
-                        cat_opts.push("<option value=\"${c.id}\">${esc(c.name)}</option>")
-                    }
-                }
-            }
-        }
-        .None => {
-            for i in 0..cats.len() {
-                let c: CategoryRow = cats.get(i) ?? CategoryRow {
-                    id: 0, name: "", icon: "", color_hex: "", is_system: 0, usage_90d: 0, last_used: "",
-                }
-                cat_opts.push("<option value=\"${c.id}\">${esc(c.name)}</option>")
-            }
-        }
+    let period: str = match b {
+        .Some(r) => r.period.clone()
+        .None => "monthly".clone()
     }
-    let mon_sel: str = if period == "monthly" { " selected" } else { "" }
-    let wk_sel: str = if period == "weekly" { " selected" } else { "" }
-    let yr_sel: str = if period == "yearly" { " selected" } else { "" }
+    let warn: str = match b {
+        .Some(r) => "${r.warn_pct}"
+        .None => "80".clone()
+    }
+    let crit: str = match b {
+        .Some(r) => "${r.critical_pct}"
+        .None => "100".clone()
+    }
+    let name_val: str = match b {
+        .Some(r) => if r.category_id == .None {
+            match sql_scalar_budget_name(r.id)? {
+                .Some(n) => esc(n),
+                .None => "".clone()
+            }
+        } else {
+            "".clone()
+        }
+        .None => "".clone()
+    }
+    let is_edit: bool = match b {
+        .Some(_) => true
+        .None => false
+    }
+    // منتقي التصنيف — وضع الإنشاء فقط (يُخفى عند التعديل كما في الأصل)
+    let cat_picker: str = if !is_edit {
+        let opts: str = "<option value=\"\">اختر فئة... أو اتركه فارغًا لميزانية شاملة</option>"
+        for i in 0..cats.len() {
+            let c: CategoryRow = cats.get(i) ?? CategoryRow { id: 0, name: "", icon: "", color_hex: "", is_system: 0, usage_90d: 0, last_used: "" }
+            opts.push("<option value=\"${c.id}\" data-color=\"${c.color_hex}\">${esc(c.name)}</option>")
+        }
+        "<div class=\"field\" style=\"margin:0\"><label>// التصنيف</label><select name=\"category_id\" id=\"budCategory\" onchange=\"tfBudCategoryChanged()\">$opts</select>\n<button type=\"button\" class=\"mono\" id=\"budSuggestBtn\" onclick=\"tfBudSuggest()\" style=\"display:none;margin-top:8px;border:1px solid rgba(255,183,77,.4);color:var(--amber);background:rgba(255,183,77,.05);padding:4px 10px;font-size:.62rem;letter-spacing:1px;cursor:pointer\">✦ اقتراح ذكي (متوسط 3 أشهر)</button>\n<div class=\"mono\" id=\"budSuggestBox\" style=\"display:none;margin-top:8px;border:1px solid rgba(255,183,77,.27);color:var(--amber);background:rgba(255,183,77,.05);padding:8px;font-size:.58rem\"></div>\n</div>"
+    } else {
+        ""
+    }
+    // اسم الميزانية الشاملة — يظهر بلا تصنيف فقط
+    let name_field: str = if !is_edit {
+        "<div class=\"field\" style=\"margin:0\" id=\"budNameWrap\"><label>// اسم الميزانية الشاملة</label><input name=\"name\" id=\"budName\" placeholder=\"مثال: ميزانية المنزل\"></div>"
+    } else {
+        "<input type=\"hidden\" name=\"name\" id=\"budName\" value=\"$name_val\">"
+    }
+    let mon_on: str = if period == "monthly" { ";border-color:var(--green);color:var(--void);background:var(--green)" } else { ";color:var(--t3);background:var(--card2)" }
+    let wk_on: str = if period == "weekly" { ";border-color:var(--green);color:var(--void);background:var(--green)" } else { ";color:var(--t3);background:var(--card2)" }
+    let yr_on: str = if period == "yearly" { ";border-color:var(--green);color:var(--void);background:var(--green)" } else { ";color:var(--t3);background:var(--card2)" }
     let ro_check: str = match b {
         .Some(r) => if r.rollover_enabled == 1 { " checked" } else { "" }
         .None => ""
     }
-    "<div class=\"form-grid\">\n<div class=\"field\"><label>// التصنيف</label><select name=\"category_id\">$cat_opts</select></div>\n<div class=\"field\"><label>// الفترة</label><select name=\"period\"><option value=\"monthly\"$mon_sel>شهرية</option><option value=\"weekly\"$wk_sel>أسبوعية</option><option value=\"yearly\"$yr_sel>سنوية</option></select></div>\n<div class=\"field\"><label>// المبلغ</label><input name=\"amount\" value=\"$amount\" placeholder=\"0.00\" inputmode=\"decimal\" required></div>\n<div class=\"field\"><label>// الاسم (اختياري)</label><input name=\"name\" placeholder=\"مثال: قهوة الشهر\"></div>\n<div class=\"field\"><label>// حد التحذير %</label><input name=\"warn_pct\" value=\"$warn\" inputmode=\"numeric\"></div>\n<div class=\"field\"><label>// حد الخطر %</label><input name=\"critical_pct\" value=\"$crit\" inputmode=\"numeric\"></div>\n</div>\n<div class=\"field\"><label>الترحيل</label><label style=\"display:flex;gap:9px;align-items:center;font-size:.9rem;color:var(--t2)\"><input type=\"checkbox\" name=\"rollover_enabled\" style=\"width:18px;height:18px\"$ro_check> ترحيل المتبقي للفترة القادمة (بحد أقصى المبلغ الأساسي)</label></div>"
+    let ro_on: str = if ro_check.len() > 0 { ";border-color:color-mix(in srgb,var(--cyan) 33%,transparent);background:color-mix(in srgb,var(--cyan) 5%,transparent)" } else { ";border-color:var(--b);background:var(--card2)" }
+    "<div style=\"display:flex;flex-direction:column;gap:14px\">\n$cat_picker\n$name_field\n<div class=\"field\" style=\"margin:0\"><label>// الحد (MAD)</label><input name=\"amount\" id=\"budAmount\" value=\"$amount\" placeholder=\"0.00\" inputmode=\"decimal\" required style=\"font-size:1.05rem;color:var(--green)\"></div>\n<div class=\"field\" style=\"margin:0\"><label>// الفترة</label>\n<div style=\"display:grid;grid-template-columns:repeat(3,1fr);gap:6px\">\n<button type=\"button\" class=\"ar bud-period-btn\" data-bp=\"monthly\" onclick=\"tfBudPeriod(this,'monthly')\" style=\"border:1px solid var(--b)$mon_on;padding:8px;font-size:.75rem;font-weight:600\">شهري</button>\n<button type=\"button\" class=\"ar bud-period-btn\" data-bp=\"weekly\" onclick=\"tfBudPeriod(this,'weekly')\" style=\"border:1px solid var(--b)$wk_on;padding:8px;font-size:.75rem;font-weight:600\">أسبوعي</button>\n<button type=\"button\" class=\"ar bud-period-btn\" data-bp=\"yearly\" onclick=\"tfBudPeriod(this,'yearly')\" style=\"border:1px solid var(--b)$yr_on;padding:8px;font-size:.75rem;font-weight:600\">سنوي</button>\n</div>\n<input type=\"hidden\" name=\"period\" id=\"budPeriod\" value=\"$period\">\n</div>\n<label style=\"display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;border:1px solid var(--b)$ro_on;padding:12px\"><div><div class=\"ar\" style=\"font-size:.82rem;font-weight:600;color:var(--t1)\">ترحيل الفائض</div><div class=\"ar\" style=\"font-size:.65rem;color:var(--t4);margin-top:2px\">نقل ما لم تُنفقه إلى الفترة القادمة (بسقف الحد الأساسي)</div></div><input type=\"checkbox\" name=\"rollover_enabled\"$ro_check style=\"width:18px;height:18px;accent-color:var(--cyan)\"></label>\n<div style=\"display:grid;grid-template-columns:1fr 1fr;gap:14px\">\n<div class=\"field\" style=\"margin:0\"><label>// تحذير عند %</label><input name=\"warn_pct\" value=\"$warn\" inputmode=\"numeric\"></div>\n<div class=\"field\" style=\"margin:0\"><label>// حرج عند %</label><input name=\"critical_pct\" value=\"$crit\" inputmode=\"numeric\"></div>\n</div>\n</div>"
 }
 
-fn budget_form_modal(modal_id: str, title: str, action: str, existing: Option<BudgetRow>, cats: std.Vec<CategoryRow>, csrf: str) -> str {
-    let fields: str = budget_fields(existing, cats)
+/// اسم ميزانية شاملة من قاعدة البيانات (لوضع التعديل).
+fn sql_scalar_budget_name(budget_id: i64) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    sql.scalar_opt<str>("SELECT COALESCE(name, '') FROM budgets WHERE id = ?", [sql.int(budget_id)])?
+}
+
+fn budget_form_modal(modal_id: str, title: str, action: str, existing: Option<BudgetRow>, cats: std.Vec<CategoryRow>, csrf: str) -> str needs { sql.Db } fails { sql.Error } {
+    let fields: str = budget_fields(existing, cats)?
     let csrf_input: str = if csrf.len() > 0 { "<input type=\"hidden\" name=\"_token\" value=\"$csrf\">" } else { "" }
-    "<div class=\"overlay\" id=\"$modal_id\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>$title</h3><button class=\"x-btn\" onclick=\"tfClose('$modal_id')\">✕</button></div>\n<form method=\"POST\" action=\"$action\">$fields$csrf_input<button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">حفظ الميزانية</button></form></div></div>"
+    let submit_lbl: str = match existing {
+        .Some(_) => "// تحديث //"
+        .None => "// إنشاء //"
+    }
+    "<div class=\"overlay\" id=\"$modal_id\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>$title</h3><button class=\"x-btn\" onclick=\"tfClose('$modal_id')\">✕</button></div>\n<form method=\"POST\" action=\"$action\">$fields$csrf_input<button class=\"btn btn-primary btn-term\" type=\"submit\" style=\"width:100%;margin-top:10px\">$submit_lbl</button></form></div></div>"
 }
 
-fn budget_edit_modal(r: BudgetRow, cats: std.Vec<CategoryRow>, csrf: str) -> str {
+fn budget_edit_modal(r: BudgetRow, cats: std.Vec<CategoryRow>, csrf: str) -> str needs { sql.Db } fails { sql.Error } {
     let mid: str = "budEdit${r.id}"
     let action: str = "/budgets/${r.uuid}/update"
-    budget_form_modal(mid, "تعديل الميزانية", action, .Some(r.clone()), cats, csrf)
+    budget_form_modal(mid, "تعديل الميزانية", action, .Some(r.clone()), cats, csrf)?
 }
 
 pub fn handle_budget_store(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
@@ -682,14 +702,55 @@ pub fn handle_budget_suggest(req: http.Request, ctx: Ctx) -> http.Response needs
     let past_str: str = std.time.format_date(past)
     let _ = three_months_ago
     let avg: i64 = if cat_raw.len() > 0 {
-        sql.scalar<i64>("SELECT COALESCE(AVG(amount_cents), 0) FROM transactions WHERE user_id = ? AND category_id = ? AND type = 'expense' AND deleted_at IS NULL AND transaction_date >= ? GROUP BY category_id", [sql.int(user.id), sql.text(cat_raw), sql.text(past_str)])?
+        sql.scalar<i64>("SELECT CAST(COALESCE(AVG(amount_cents), 0) AS INTEGER) FROM transactions WHERE user_id = ? AND category_id = ? AND type = 'expense' AND deleted_at IS NULL AND transaction_date >= ? GROUP BY category_id", [sql.int(user.id), sql.text(cat_raw), sql.text(past_str)])?
     } else {
-        sql.scalar<i64>("SELECT COALESCE(AVG(total), 0) FROM (SELECT SUM(amount_cents) AS total FROM transactions WHERE user_id = ? AND type = 'expense' AND deleted_at IS NULL AND transaction_date >= ? GROUP BY strftime('%Y-%m', transaction_date))", [sql.int(user.id), sql.text(past_str)])?
+        sql.scalar<i64>("SELECT CAST(COALESCE(AVG(total), 0) AS INTEGER) FROM (SELECT SUM(amount_cents) AS total FROM transactions WHERE user_id = ? AND type = 'expense' AND deleted_at IS NULL AND transaction_date >= ? GROUP BY strftime('%Y-%m', transaction_date))", [sql.int(user.id), sql.text(past_str)])?
     }
     let rounded: i64 = (avg + 5000) / 10000 * 10000
     let suggested: i64 = if rounded < 100000 { 100000 } else { rounded }
-    let body: str = "{\"suggested\":$suggested}"
+    // تاريخ آخر 3 أشهر للمربع التوضيحي (BudgetController::suggest)
+    let history: std.Vec<i64> = std.Vec.new()
+    let today2: str = today_iso()
+    let mi: i64 = 2
+    while mi >= 0 {
+        let m_start: str = month_shift(today2, -mi)
+        let m_end: str = month_end_of(m_start)
+        let mv: i64 = if cat_raw.len() > 0 {
+            sql.scalar<i64>("SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE user_id = ? AND category_id = ? AND type = 'expense' AND deleted_at IS NULL AND transaction_date >= ? AND transaction_date <= ?", [sql.int(user.id), sql.text(cat_raw), sql.text(m_start), sql.text(m_end)])?
+        } else {
+            sql.scalar<i64>("SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE user_id = ? AND type = 'expense' AND deleted_at IS NULL AND transaction_date >= ? AND transaction_date <= ?", [sql.int(user.id), sql.text(m_start), sql.text(m_end)])?
+        }
+        history.push(mv)
+        mi -= 1
+    }
+    let h0: i64 = history.get(0) ?? 0
+    let h1v: i64 = history.get(1) ?? 0
+    let h2v: i64 = history.get(2) ?? 0
+    let body: str = "{\"suggested\":$suggested,\"history\":[$h0,$h1v,$h2v],\"average\":$avg}"
     json_response(200, body)
+}
+
+/// أول يوم في الشهر بإزاحة أشهر عن تاريخ مرجعي.
+fn month_shift(ref_date: str, offset: i64) -> str {
+    let parts: std.Vec<str> = ref_date.split("-")
+    let y: i64 = std.num.parse_i64(parts.get(0) ?? "2026") ?? 2026
+    let m: i64 = std.num.parse_i64(parts.get(1) ?? "1") ?? 1
+    let total: i64 = y * 12 + (m - 1) + offset
+    let ny: i64 = total / 12
+    let nm: i64 = total % 12 + 1
+    let nm_s: str = if nm < 10 { "0$nm" } else { "$nm" }
+    "$ny-$nm_s-01"
+}
+
+/// آخر يوم في شهر يبدأ بالتاريخ المعطى.
+fn month_end_of(m_start: str) -> str {
+    let parts: std.Vec<str> = m_start.split("-")
+    let y: i32 = (std.num.parse_i64(parts.get(0) ?? "2026") ?? 2026).to_i32()
+    let m: u32 = (std.num.parse_u64(parts.get(1) ?? "1") ?? 1).to_u32()
+    let dim: u32 = std.time.days_in_month(y, std.time.Month.check(m.to_u8()) ?? std.time.Month(1)).to_u32()
+    let dim_s: str = if dim < 10 { "0$dim" } else { "$dim" }
+    let mm: str = parts.get(1) ?? "01"
+    "$y-$mm-$dim_s"
 }
 
 /// فحص عتبات الميزانيات بعد معاملة (CheckBudgetThresholds من الأصل):

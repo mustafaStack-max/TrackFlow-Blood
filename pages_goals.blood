@@ -15,11 +15,12 @@ pub struct GoalRow {
     pub deadline: Option<str>,
     pub color_hex: Option<str>,
     pub completed_at: Option<str>,
+    pub account_id: i64,
 }
 
 pub fn goals_of(user_id: i64) -> std.Vec<GoalRow> needs { sql.Db } fails { sql.Error } {
     sql.query_as<GoalRow>(
-        "SELECT id, uuid, name, target_amount_cents, saved_amount_cents, deadline, color_hex, completed_at FROM financial_goals WHERE user_id = ? AND deleted_at IS NULL ORDER BY completed_at IS NULL DESC, id",
+        "SELECT id, uuid, name, target_amount_cents, saved_amount_cents, deadline, color_hex, completed_at, COALESCE(account_id, 0) AS account_id FROM financial_goals WHERE user_id = ? AND deleted_at IS NULL ORDER BY completed_at IS NULL DESC, id",
         [sql.int(user_id)],
     )?
 }
@@ -72,14 +73,15 @@ pub fn page_goals(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.Db, 
         return redirect("/login")
     }
     let rows: std.Vec<GoalRow> = goals_of(user.id)?
+    let accs: std.Vec<AccountRow> = accounts_of(user.id)?
     let stats: NavStats = nav_stats(user.id)?
     let (flash, flash_type): (str, str) = flash_of(ctx)
-    let content: str = build_goals_page(rows, csrf)
+    let content: str = build_goals_page(rows, accs, csrf)
     let page: str = app_shell("/goals", "الأهداف المالية", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)?
     html_response(200, page)
 }
 
-fn build_goals_page(rows: std.Vec<GoalRow>, csrf: str) -> str needs { std.sys.Clock } {
+fn build_goals_page(rows: std.Vec<GoalRow>, accs: std.Vec<AccountRow>, csrf: str) -> str needs { std.sys.Clock } {
     let plus_ic: str = icon("plus")
     let s: str = "<div class=\"page-head\"><div><div class=\"page-title\">الأهداف المالية</div><div class=\"page-sub\">حدّد هدفك، وادّخر بإيقاع، وتابِع تقدمك حتى الوصول</div></div><button class=\"btn btn-primary\" data-open=\"goalModal\">$plus_ic هدف جديد</button></div>"
     let count: i64 = 0
@@ -89,7 +91,7 @@ fn build_goals_page(rows: std.Vec<GoalRow>, csrf: str) -> str needs { std.sys.Cl
     let total_saved: i64 = 0
     for i in 0..rows.len() {
         let r: GoalRow = rows.get(i) ?? GoalRow {
-            id: 0, uuid: "", name: "", target_amount_cents: 0, saved_amount_cents: 0, deadline: .None, color_hex: .None, completed_at: .None,
+            id: 0, uuid: "", name: "", target_amount_cents: 0, saved_amount_cents: 0, deadline: .None, color_hex: .None, completed_at: .None, account_id: 0,
         }
         count += 1
         total_target += r.target_amount_cents
@@ -112,7 +114,7 @@ fn build_goals_page(rows: std.Vec<GoalRow>, csrf: str) -> str needs { std.sys.Cl
         s.push("<div class=\"grid g3\">\n")
         for i in 0..rows.len() {
             let r: GoalRow = rows.get(i) ?? GoalRow {
-                id: 0, uuid: "", name: "", target_amount_cents: 0, saved_amount_cents: 0, deadline: .None, color_hex: .None, completed_at: .None,
+                id: 0, uuid: "", name: "", target_amount_cents: 0, saved_amount_cents: 0, deadline: .None, color_hex: .None, completed_at: .None, account_id: 0,
             }
             let status: str = goal_status(r.saved_amount_cents, r.target_amount_cents, r.deadline)
             let pct: i64 = if r.target_amount_cents > 0 {
@@ -165,7 +167,7 @@ fn build_goals_page(rows: std.Vec<GoalRow>, csrf: str) -> str needs { std.sys.Cl
                 pace_html = "<div style=\"border:1px solid color-mix(in srgb,var(--green) 27%,transparent);color:var(--green);background:color-mix(in srgb,var(--green) 5%,transparent);font-size:.65rem;padding:6px 8px;margin-top:8px\">✓ اكتمل في $comp_date</div>"
             }
             let edit_btn: str = "<button class=\"icon-btn\" data-open=\"goalEdit${r.id}\" title=\"تعديل\">$gear_ic</button>"
-            let modal: str = goal_edit_modal(r.clone(), csrf)
+            let modal: str = goal_edit_modal(r.clone(), accs, csrf)
             let c_modal: str = contribute_modal(r, csrf)
             let drop_ic: str = "<svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M10 3a4.5 4.5 0 0 1 4.5 4.5c0 3.2-4.5 9-4.5 9s-4.5-5.8-4.5-9A4.5 4.5 0 0 1 10 3z\" stroke-linejoin=\"round\"/><circle cx=\"10\" cy=\"7.5\" r=\"1.6\"/></svg>"
             let del_ic: str = "<svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M4 5h12M8 5V3.5h4V5M6 5l.7 11h6.6L14 5M8.5 8v5M11.5 8v5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
@@ -178,29 +180,72 @@ fn build_goals_page(rows: std.Vec<GoalRow>, csrf: str) -> str needs { std.sys.Cl
         }
         s.push("</div>")
     }
-    let create_modal: str = goal_form_modal("goalModal", "هدف جديد", "/goals", .None)
+    let create_modal: str = goal_form_modal("goalModal", "هدف جديد", "/goals", .None, accs, csrf)
     s.push(create_modal)
     s
 }
 
-fn goal_fields(g: Option<GoalRow>) -> str {
-    let (name, target, saved, deadline): (str, str, str, str) = match g {
-        .Some(r) => (esc(r.name), fmt_mad(r.target_amount_cents), fmt_mad(r.saved_amount_cents), match r.deadline { .Some(d) => d.clone(), .None => "" })
-        .None => ("", "", "", "")
+fn goal_fields(g: Option<GoalRow>, accs: std.Vec<AccountRow>) -> str {
+    let name: str = match g {
+        .Some(r) => esc(r.name)
+        .None => "".clone()
     }
-    "<div class=\"form-grid\">\n<div class=\"field\"><label>// اسم الهدف</label><input name=\"name\" value=\"$name\" placeholder=\"مثال: صندوق الطوارئ\" required></div>\n<div class=\"field\"><label>// المبلغ المستهدف</label><input name=\"target_amount\" value=\"$target\" placeholder=\"0.00\" inputmode=\"decimal\" required></div>\n<div class=\"field\"><label>// المُدخر حتى الآن</label><input name=\"saved_amount\" value=\"$saved\" placeholder=\"0.00\" inputmode=\"decimal\"></div>\n<div class=\"field\"><label>// الموعد النهائي</label><input type=\"date\" name=\"deadline\" value=\"$deadline\"></div>\n<div class=\"field\"><label>// اللون</label><input type=\"color\" name=\"color\" value=\"#00e676\" style=\"height:44px;padding:4px\"></div>\n<div class=\"field\"><label>// ملاحظات</label><input name=\"notes\" placeholder=\"ملاحظات\"></div>\n</div>"
+    let target: str = match g {
+        .Some(r) => fmt_mad(r.target_amount_cents)
+        .None => "".clone()
+    }
+    let saved: str = match g {
+        .Some(r) => fmt_mad(r.saved_amount_cents)
+        .None => "".clone()
+    }
+    let deadline: str = match g {
+        .Some(r) => match r.deadline {
+            .Some(d) => d.clone()
+            .None => "".clone()
+        }
+        .None => "".clone()
+    }
+    let cur_color: str = match g {
+        .Some(r) => match r.color_hex {
+            .Some(c) if c.len() == 7 => c.clone()
+            .Some(_) => "#22d3aa".clone()
+            .None => "#22d3aa".clone()
+        }
+        .None => "#22d3aa".clone()
+    }
+    let cur_account: i64 = match g {
+        .Some(r) => r.account_id
+        .None => 0
+    }
+    // لوحة الألوان الست (PALETTE في الأصل) — الافتراضي #22d3aa
+    let palette: std.Vec<str> = ["#22d3aa", "#eab308", "#38bdf8", "#f472b6", "#f97316", "#a78bfa"].to_vec()
+    let swatches: str = ""
+    for i in 0..palette.len() {
+        let col: str = palette.get(i) ?? "#22d3aa"
+        let on: str = if col == cur_color { "border-color:var(--green);box-shadow:0 0 10px color-mix(in srgb,var(--green) 40%,transparent)" } else { "border-color:var(--b)" }
+        swatches.push("<button type=\"button\" class=\"goal-swatch\" data-gc=\"$col\" onclick=\"tfGoalColor(this,'$col')\" style=\"width:28px;height:28px;border:1px solid;$on;background:$col\"></button>")
+    }
+    let acc_opts: str = "<option value=\"\">— بلا حساب —</option>"
+    for i in 0..accs.len() {
+        let a: AccountRow = accs.get(i) ?? AccountRow { id: 0, uuid: "", name: "", type: "cash", balance_cents: 0, currency: "MAD", color_hex: "", is_active: 1 }
+        let mark: str = if a.id == cur_account { " selected" } else { "" }
+        acc_opts.push("<option value=\"${a.id}\"$mark>${esc(a.name)}</option>")
+    }
+    "<div style=\"display:flex;flex-direction:column;gap:14px\">\n<div class=\"field\" style=\"margin:0\"><label>// اسم الهدف</label><input name=\"name\" value=\"$name\" placeholder=\"مثال: سيارة، حج، طوارئ...\" required></div>\n<div style=\"display:grid;grid-template-columns:1fr 1fr;gap:14px\">\n<div class=\"field\" style=\"margin:0\"><label>// المبلغ المستهدف (MAD)</label><input name=\"target_amount\" id=\"goalTarget\" value=\"$target\" placeholder=\"0.00\" inputmode=\"decimal\" required style=\"font-size:1.05rem;color:var(--green)\" oninput=\"tfGoalPreview()\"></div>\n<div class=\"field\" style=\"margin:0\"><label>// المدخر حتى الآن (MAD)</label><input name=\"saved_amount\" id=\"goalSaved\" value=\"$saved\" placeholder=\"0.00\" inputmode=\"decimal\" style=\"font-size:1.05rem;color:var(--cyan)\" oninput=\"tfGoalPreview()\"></div>\n</div>\n<div style=\"border:1px solid var(--b);background:var(--card2);padding:12px\">\n<div style=\"display:flex;align-items:baseline;justify-content:space-between;margin-bottom:8px\"><span class=\"ar\" style=\"font-size:.7rem;color:var(--t3)\">معاينة التقدم</span><span class=\"mono\" id=\"goalPreviewPct\" style=\"font-size:.7rem;font-weight:700;color:var(--t1)\">0%</span></div>\n<div style=\"height:8px;overflow:hidden;background:rgba(0,230,118,.08)\"><div id=\"goalPreviewBar\" style=\"height:8px;width:0%;background:linear-gradient(90deg,$cur_color,var(--green));transition:width .5s\"></div></div>\n<div class=\"mono\" id=\"goalPreviewTxt\" style=\"font-size:.58rem;color:var(--t4);margin-top:8px\">0 / 0 MAD</div>\n</div>\n<div class=\"field\" style=\"margin:0\"><label>// الموعد النهائي (اختياري)</label><input type=\"date\" name=\"deadline\" value=\"$deadline\"></div>\n<div class=\"field\" style=\"margin:0\"><label>// ربط بحساب (اختياري)</label><select name=\"account_id\">$acc_opts</select></div>\n<div class=\"field\" style=\"margin:0\"><label>// اللون</label>\n<div style=\"display:flex;gap:8px\">$swatches</div>\n<input type=\"hidden\" name=\"color\" id=\"goalColor\" value=\"$cur_color\">\n</div>\n<div class=\"field\" style=\"margin:0\"><label>// ملاحظات (اختياري)</label><textarea name=\"notes\" rows=\"2\" placeholder=\"لماذا هذا الهدف؟ ما الذي يحفّزك؟\" style=\"resize:none\"></textarea></div>\n</div>"
 }
 
-fn goal_form_modal(modal_id: str, title: str, action: str, existing: Option<GoalRow>) -> str {
-    let fields: str = goal_fields(existing)
-    "<div class=\"overlay\" id=\"$modal_id\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>$title</h3><button class=\"x-btn\" onclick=\"tfClose('$modal_id')\">✕</button></div>\n<form method=\"POST\" action=\"$action\">$fields<button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">حفظ الهدف</button></form></div></div>"
+fn goal_form_modal(modal_id: str, title: str, action: str, existing: Option<GoalRow>, accs: std.Vec<AccountRow>, csrf: str) -> str {
+    let fields: str = goal_fields(existing, accs)
+    let submit_lbl: str = match existing {
+        .Some(_) => "حفظ التعديلات"
+        .None => "إنشاء الهدف"
+    }
+    "<div class=\"overlay\" id=\"$modal_id\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>$title</h3><button class=\"x-btn\" onclick=\"tfClose('$modal_id')\">✕</button></div>\n<form method=\"POST\" action=\"$action\">$fields<input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">$submit_lbl</button></form></div></div>"
 }
 
-fn goal_edit_modal(move r: GoalRow, csrf: str) -> str {
+fn goal_edit_modal(move r: GoalRow, accs: std.Vec<AccountRow>, csrf: str) -> str {
     let mid: str = "goalEdit${r.id}"
-    let action: str = "/goals/${r.uuid}/update"
-    let fields: str = goal_fields(.Some(r))
-    "<div class=\"overlay\" id=\"$mid\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>تعديل الهدف</h3><button class=\"x-btn\" onclick=\"tfClose('$mid')\">✕</button></div>\n<form method=\"POST\" action=\"$action\">$fields<input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">حفظ</button></form></div></div>"
+    goal_form_modal(mid, "تعديل الهدف", "/goals/${r.uuid}/update", .Some(r), accs, csrf)
 }
 
 fn contribute_modal(r: GoalRow, csrf: str) -> str {
@@ -229,6 +274,14 @@ fn days_until(deadline: str) -> i64 needs { std.sys.Clock } {
     std.time.days_from_civil(dl) - std.time.days_from_civil(today)
 }
 
+fn form_opt_cents_or_zero(pairs: std.Vec<(str, str)>, key: str) -> i64 {
+    let raw: str = form_str(pairs, key)
+    if raw.len() == 0 {
+        return 0
+    }
+    std.num.parse_i64(raw) ?? 0
+}
+
 pub fn handle_goal_store(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
     let .Some(user) = ctx.user else {
         return redirect("/login")
@@ -248,7 +301,7 @@ pub fn handle_goal_store(req: http.Request, ctx: Ctx) -> http.Response needs { s
     let stamp: str = now_stamp()
     let completed: str = if saved >= target { stamp } else { "" }
     let _ = sql.exec(
-        "INSERT INTO financial_goals(uuid, user_id, name, target_amount_cents, saved_amount_cents, deadline, color_hex, notes, completed_at, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO financial_goals(uuid, user_id, account_id, name, target_amount_cents, saved_amount_cents, deadline, color_hex, notes, completed_at, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
             sql.text(uuid_v4()?), sql.int(user.id), sql.text(name), sql.int(target), sql.int(saved),
             match form_opt(pairs, "deadline") { .Some(d) => sql.text(d), .None => sql.null() },
@@ -280,12 +333,13 @@ pub fn handle_goal_update(req: http.Request, ctx: Ctx) -> http.Response needs { 
     let stamp: str = now_stamp()
     // إعادة الفتح ممكنة إذا نقص المُدخر عن الهدف (كما في الأصل)
     let _ = sql.exec(
-        "UPDATE financial_goals SET name = ?, target_amount_cents = ?, saved_amount_cents = ?, deadline = ?, color_hex = ?, notes = ?, completed_at = CASE WHEN ? >= ? THEN ? ELSE NULL END, updated_at = ? WHERE id = ?",
+        "UPDATE financial_goals SET name = ?, target_amount_cents = ?, saved_amount_cents = ?, deadline = ?, color_hex = ?, notes = ?, account_id = ?, completed_at = CASE WHEN ? >= ? THEN ? ELSE NULL END, updated_at = ? WHERE id = ?",
         [
             sql.text(name), sql.int(target), sql.int(saved),
             match form_opt(pairs, "deadline") { .Some(d) => sql.text(d), .None => sql.null() },
             match form_opt(pairs, "color") { .Some(c) => sql.text(c), .None => sql.null() },
             match form_opt(pairs, "notes") { .Some(n) => sql.text(n), .None => sql.null() },
+            sql.int(form_opt_cents_or_zero(pairs, "account_id")),
             sql.int(saved), sql.int(target), sql.text(stamp),
             sql.text(stamp), sql.int(old.id),
         ],

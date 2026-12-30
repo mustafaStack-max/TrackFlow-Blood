@@ -457,6 +457,81 @@ pub const APP_JS: str = r###"(function () {
     if (bW) { bW.classList.toggle("on", view === "wealth"); bW.classList.toggle("gold", view !== "wealth"); }
     if (title) { title.textContent = view === "trends" ? "التدفقات والاتجاهات" : "تطور الثروة"; }
   };
+  /* ── نموذج الميزانية: التصنيف/الاقتراح الذكي/الفترة ── */
+  window.tfBudCategoryChanged = function () {
+    var sel = $("#budCategory");
+    var btn = $("#budSuggestBtn");
+    var box = $("#budSuggestBox");
+    var nameWrap = $("#budNameWrap");
+    if (!sel) { return; }
+    var has = sel.value !== "";
+    if (btn) { btn.style.display = has ? "inline-block" : "none"; }
+    if (box) { box.style.display = "none"; }
+    if (nameWrap) { nameWrap.style.display = has ? "none" : "block"; }
+    var amt = $("#budAmount");
+    if (amt && has) {
+      var opt = sel.options[sel.selectedIndex];
+      amt.style.color = (opt && opt.getAttribute("data-color")) || "var(--green)";
+    }
+  };
+  window.tfBudSuggest = function () {
+    var sel = $("#budCategory");
+    var btn = $("#budSuggestBtn");
+    var box = $("#budSuggestBox");
+    var amt = $("#budAmount");
+    if (!sel || !sel.value) { return; }
+    if (btn) { btn.textContent = "جاري الحساب..."; }
+    fetch("/budgets/suggest?category_id=" + encodeURIComponent(sel.value)).then(function (r) { return r.json(); }).then(function (j) {
+      if (btn) { btn.textContent = "✦ اقتراح ذكي (متوسط 3 أشهر)"; }
+      if (amt && j.suggested) { amt.value = (j.suggested / 100).toLocaleString("ar-MA", { minimumFractionDigits: 0, maximumFractionDigits: 2 }); }
+      if (box) {
+        var hist = (j.history || []).map(function (v) { return (v / 100).toLocaleString("ar-MA", { minimumFractionDigits: 0, maximumFractionDigits: 2 }); });
+        var avg = (j.average || 0) / 100;
+        box.style.display = "block";
+        box.textContent = "آخر 3 أشهر: " + hist.join(" · ") + " MAD → متوسط: " + avg.toLocaleString("ar-MA", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+      }
+    }).catch(function () { if (btn) { btn.textContent = "✦ اقتراح ذكي (متوسط 3 أشهر)"; } });
+  };
+  window.tfBudPeriod = function (btn, v) {
+    var f = btn.closest("form");
+    if (!f) { return; }
+    f.querySelectorAll(".bud-period-btn").forEach(function (b) {
+      var on = b.getAttribute("data-bp") === v;
+      b.style.borderColor = on ? "var(--green)" : "var(--b)";
+      b.style.color = on ? "var(--void)" : "var(--t3)";
+      b.style.background = on ? "var(--green)" : "var(--card2)";
+    });
+    var h = f.querySelector("#budPeriod");
+    if (h) { h.value = v; }
+  };
+  /* ── نموذج الهدف: معاينة التقدم + لوحة الألوان ── */
+  window.tfGoalColor = function (btn, v) {
+    var f = btn.closest("form");
+    if (!f) { return; }
+    f.querySelectorAll(".goal-swatch").forEach(function (b) {
+      var on = b.getAttribute("data-gc") === v;
+      b.style.borderColor = on ? "var(--green)" : "var(--b)";
+      b.style.boxShadow = on ? "0 0 10px color-mix(in srgb,var(--green) 40%,transparent)" : "none";
+    });
+    var h = f.querySelector("#goalColor");
+    if (h) { h.value = v; }
+    var bar = f.querySelector("#goalPreviewBar");
+    if (bar) { bar.style.background = "linear-gradient(90deg," + v + ",var(--green))"; }
+  };
+  window.tfGoalPreview = function () {
+    var t = $("#goalTarget"), s = $("#goalSaved");
+    var pct = $("#goalPreviewPct"), bar = $("#goalPreviewBar"), txt = $("#goalPreviewTxt");
+    if (!t || !s || !pct) { return; }
+    var tv = parseFloat(t.value.replace(/,/g, "").replace(/\./g, "").replace(",", ".")) || parseFloat(t.value.replace(",", ".")) || 0;
+    var sv = parseFloat(s.value.replace(/,/g, "").replace(/\./g, "").replace(",", ".")) || parseFloat(s.value.replace(",", ".")) || 0;
+    var p = tv > 0 ? Math.round(sv / tv * 100) : 0;
+    if (p > 100) { p = 100; }
+    pct.textContent = p + "%";
+    if (bar) { bar.style.width = p + "%"; }
+    if (txt) {
+      txt.textContent = sv.toLocaleString("ar-MA", { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + " / " + tv.toLocaleString("ar-MA", { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + " MAD";
+    }
+  };
   /* ── نموذج الالتزام المتكرر: النوع/الدورية/الوضع/المكافئ الشهري ── */
   window.tfRuleType = function (btn, v) {
     var f = btn.closest("form");
