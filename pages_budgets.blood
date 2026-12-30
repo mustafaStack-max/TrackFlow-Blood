@@ -24,7 +24,7 @@ pub struct BudgetRow {
 pub fn budgets_of(user_id: i64, month_anchor: str) -> std.Vec<BudgetRow> needs { sql.Db } fails { sql.Error } {
     let _ = month_anchor
     sql.query_as<BudgetRow>(
-        "SELECT b.id, b.uuid, b.category_id, COALESCE(c.name, 'ميزانية شاملة') AS category_name, b.amount_cents, b.period, b.rollover_enabled, CAST(b.warn_pct AS INTEGER) AS warn_pct, CAST(b.critical_pct AS INTEGER) AS critical_pct, b.is_active, COALESCE(c.color_hex, '#00d4ff') AS category_color FROM budgets b LEFT JOIN categories c ON b.category_id = c.id WHERE b.user_id = ? AND b.deleted_at IS NULL ORDER BY c.name IS NULL DESC, c.name",
+        "SELECT b.id, b.uuid, b.category_id, CASE WHEN b.category_id IS NULL THEN COALESCE(NULLIF(b.name, ''), 'الميزانية الشاملة') ELSE c.name END AS category_name, b.amount_cents, b.period, b.rollover_enabled, CAST(b.warn_pct AS INTEGER) AS warn_pct, CAST(b.critical_pct AS INTEGER) AS critical_pct, b.is_active, COALESCE(c.color_hex, '#00d4ff') AS category_color FROM budgets b LEFT JOIN categories c ON b.category_id = c.id WHERE b.user_id = ? AND b.deleted_at IS NULL ORDER BY c.name IS NULL DESC, c.name",
         [sql.int(user_id)],
     )?
 }
@@ -205,11 +205,14 @@ fn build_budgets_page(rows: std.Vec<BudgetRow>, cats: std.Vec<CategoryRow>, user
     let month_start: str = "$y-$m2-01"
     let month_end: str = "$y-$m2-$dim2"
     let month_exp: i64 = budget_spent(user_id, .None, month_start, month_end)?
-    // المجاميع: إجمالي الحدود / إنفاق الفترة / المتبقي / خارج الميزانيات
-    let total_amount: i64 = 0
-    let total_spent: i64 = 0
-    let covered_exp: i64 = 0
-    let has_overall: bool = false
+    // المجاميع — كما في BudgetService::buildSummary:
+    // budgeted = حدود ميزانيات التصنيفات فقط (بما فيها الترحيل الفعّال)
+    // spent = إجمالي مصروف الشهر (وليس مجموع نوافذ الميزانيات)
+    // remaining = budgeted − مصروف الميزانيات (ضمن نوافذها)
+    // unbudgeted = max(0, مصروف الشهر − مصروف التصنيفات المغطاة في الشهر)
+    let budgeted: i64 = 0
+    let spent_on_budgeted: i64 = 0
+    let covered_month_exp: i64 = 0
     for i in 0..rows.len() {
         let r: BudgetRow = rows.get(i) ?? BudgetRow {
             id: 0, uuid: "", category_id: .None, category_name: "", amount_cents: 0, period: "monthly", rollover_enabled: 0, warn_pct: 80, critical_pct: 100, is_active: 1, category_color: "#00d4ff",
@@ -217,17 +220,25 @@ fn build_budgets_page(rows: std.Vec<BudgetRow>, cats: std.Vec<CategoryRow>, user
         if r.is_active == 0 {
             continue
         }
-        let win: PeriodWindow = anchor_window(anchor, r.period)
-        let spent: i64 = budget_spent(user_id, r.category_id, win.start, win.end)?
-        total_amount += r.amount_cents
-        total_spent += spent
         match r.category_id {
-            .Some(_) => covered_exp += spent
-            .None => has_overall = true
+            .Some(_) => {
+                let win: PeriodWindow = anchor_window(anchor, r.period)
+                let eff: i64 = r.amount_cents
+                if r.rollover_enabled == 1 {
+                    eff += rollover_leftover(user_id, r.category_id, r.period, r.amount_cents, win.start)?
+                }
+                budgeted += eff
+                let spent_win: i64 = budget_spent(user_id, r.category_id, win.start, win.end)?
+                spent_on_budgeted += spent_win
+                covered_month_exp += budget_spent(user_id, r.category_id, month_start, month_end)?
+            }
+            .None => ()
         }
     }
-    let unbudgeted: i64 = if has_overall || month_exp <= 0 { 0 } else { month_exp - covered_exp }
-    let remaining: i64 = total_amount - total_spent
+    let total_amount: i64 = budgeted
+    let total_spent: i64 = month_exp
+    let unbudgeted: i64 = if month_exp - covered_month_exp > 0 { month_exp - covered_month_exp } else { 0 }
+    let remaining: i64 = budgeted - spent_on_budgeted
     let total_txt: str = fmt_mad(total_amount)
     let spent_txt: str = fmt_mad(total_spent)
     let rem_txt: str = fmt_mad(remaining)
@@ -644,7 +655,7 @@ fn prev_month_dates(py: i32, pm: u32) -> (std.time.Date, std.time.Date, std.time
 
 fn budget_by_uuid(user_id: i64, uuid: str) -> Option<BudgetRow> needs { sql.Db } fails { sql.Error } {
     sql.query_opt<BudgetRow>(
-        "SELECT b.id, b.uuid, b.category_id, COALESCE(c.name, 'ميزانية شاملة') AS category_name, b.amount_cents, b.period, b.rollover_enabled, CAST(b.warn_pct AS INTEGER) AS warn_pct, CAST(b.critical_pct AS INTEGER) AS critical_pct, b.is_active, COALESCE(c.color_hex, '#00d4ff') AS category_color FROM budgets b LEFT JOIN categories c ON b.category_id = c.id WHERE b.uuid = ? AND b.user_id = ? AND b.deleted_at IS NULL",
+        "SELECT b.id, b.uuid, b.category_id, CASE WHEN b.category_id IS NULL THEN COALESCE(NULLIF(b.name, ''), 'الميزانية الشاملة') ELSE c.name END AS category_name, b.amount_cents, b.period, b.rollover_enabled, CAST(b.warn_pct AS INTEGER) AS warn_pct, CAST(b.critical_pct AS INTEGER) AS critical_pct, b.is_active, COALESCE(c.color_hex, '#00d4ff') AS category_color FROM budgets b LEFT JOIN categories c ON b.category_id = c.id WHERE b.uuid = ? AND b.user_id = ? AND b.deleted_at IS NULL",
         [sql.text(uuid), sql.int(user_id)],
     )?
 }
