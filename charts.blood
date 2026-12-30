@@ -373,3 +373,70 @@ pub fn heatmap_html(cells: std.Vec<HeatCell>, period_label: str, today_iso: str)
     out.push("</div></div></div>")
     out
 }
+
+/// خط الثروة الذهبي مع تعبئة متدرجة (WealthChart).
+pub fn svg_golden_line(points: std.Vec<FlowPoint>) -> str {
+    let w: f64 = 860.0
+    let h: f64 = 260.0
+    let pad_r: f64 = 52.0
+    let pad_b: f64 = 26.0
+    let n: u64 = points.len()
+    let out: str = "<svg class=\"chart\" viewBox=\"0 0 860 260\" width=\"100%\" style=\"direction:ltr\">"
+    if n == 0 {
+        out.push("<text x=\"430\" y=\"130\" fill=\"var(--t4)\" text-anchor=\"middle\" font-size=\"13\">// لا توجد حسابات لعرض تطور الثروة //</text></svg>")
+        return out
+    }
+    let max_v: i64 = 0
+    let min_v: i64 = 0
+    for i in 0..n {
+        let p: FlowPoint = points.get(i) ?? FlowPoint { label: "", date: "", income_cents: 0, expense_cents: 0 }
+        if p.income_cents > max_v {
+            max_v = p.income_cents
+        }
+        if p.income_cents < min_v {
+            min_v = p.income_cents
+        }
+    }
+    if max_v <= min_v {
+        max_v = min_v + 1
+    }
+    let span: i64 = max_v - min_v
+    let usable: f64 = h - pad_b - 12.0
+    let step: f64 = if n > 1 { (w - pad_r - 14.0) / (n - 1).to_f64() } else { 0.0 }
+    for g in 0..4u64 {
+        let gy: f64 = 12.0 + usable * g.to_f64() / 3.0
+        let val: i64 = max_v - span * g.to_i64() / 3
+        let lbl: str = fmt_axis(val)
+        let gy2: str = f2(gy)
+        out.push("<line x1=\"14\" y1=\"$gy2\" x2=\"${f2(w - pad_r)}\" y2=\"$gy2\" stroke=\"var(--trace)\" stroke-dasharray=\"3,3\"/>")
+        out.push("<text x=\"${f2(w - pad_r + 4.0)}\" y=\"$gy2\" fill=\"var(--t4)\" font-size=\"11\">$lbl</text>")
+    }
+    let path: str = ""
+    let area: str = ""
+    for i in 0..n {
+        let p: FlowPoint = points.get(i) ?? FlowPoint { label: "", date: "", income_cents: 0, expense_cents: 0 }
+        let x: f64 = 14.0 + step * i.to_f64()
+        let y: f64 = 12.0 + usable * (1.0 - (p.income_cents - min_v).to_f64() / span.to_f64())
+        let xs: str = f2(x)
+        let ys: str = f2(y)
+        if i == 0 {
+            path.push("M $xs $ys")
+        } else {
+            path.push(" L $xs $ys")
+        }
+        let val: str = fmt_mad(p.income_cents)
+        let lbl: str = esc(p.label)
+        out.push("<circle cx=\"$xs\" cy=\"$ys\" r=\"7\" fill=\"transparent\" style=\"cursor:pointer\" data-tip=\"$lbl<br>الثروة: $val MAD\"/>")
+        let show_lbl: bool = n <= 8 || i % ((n + 5) / 6) == 0
+        if show_lbl {
+            out.push("<text x=\"${f2(x - 14.0)}\" y=\"${f2(h - 6.0)}\" fill=\"var(--t4)\" font-size=\"10\">$lbl</text>")
+        }
+    }
+    area.push(path.clone())
+    area.push(" L ${f2(14.0 + step * (n - 1).to_f64())} 240 L 14 240 Z")
+    out.push("<path d=\"$area\" fill=\"url(#goldGrad)\" stroke=\"none\" opacity=\".9\"/>")
+    out.push("<defs><linearGradient id=\"goldGrad\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0%\" stop-color=\"#ffc107\" stop-opacity=\"0.22\"/><stop offset=\"100%\" stop-color=\"#ffc107\" stop-opacity=\"0\"/></linearGradient></defs>")
+    out.push("<path d=\"$path\" fill=\"none\" stroke=\"var(--gold)\" stroke-width=\"2.6\" stroke-linejoin=\"round\"/>")
+    out.push("</svg>")
+    out
+}

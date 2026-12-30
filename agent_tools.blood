@@ -281,7 +281,7 @@ fn tool_get_today_date() -> str needs { std.sys.Clock } {
 /// حلّال نطاق مع فترة مخصصة — DateRangeResolver + from/to.
 fn agent_range(range: str, from: str, to: str) -> RangeWindow needs { std.sys.Clock } {
     if range == "custom" && from.len() > 0 && to.len() > 0 {
-        return RangeWindow { start: from.clone(), end: to.clone(), prev_start: "", prev_end: "", label: "فترة مخصصة" }
+        return RangeWindow { start: from.clone(), end: to.clone(), prev_start: "", prev_end: "", label: "فترة مخصصة", prev_label: "الفترة السابقة" }
     }
     let q: str = "range="
     q.push(range)

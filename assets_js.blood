@@ -354,6 +354,46 @@ pub const APP_JS: str = r###"(function () {
     btn.classList.toggle("on", box && box.style.display === "block");
   };
 
+  /* ── التحليلات: نطاق مخصص + تبديل التدفقات/الثروة + تصدير CSV ── */
+  window.tfToggleCustomRange = function () {
+    var box = $("#customRange");
+    if (!box) { return; }
+    box.style.display = box.style.display === "none" ? "flex" : "none";
+  };
+  window.tfApplyCustomRange = function () {
+    var f = $("#crFrom"), t = $("#crTo");
+    if (!f || !t || !f.value || !t.value) { return; }
+    window.location = "/analytics?range=custom&from=" + encodeURIComponent(f.value) + "&to=" + encodeURIComponent(t.value);
+  };
+  window.tfTrendView = function (view) {
+    var flow = $("#trendFlow"), wealth = $("#trendWealth");
+    var bT = $("#viewTrends"), bW = $("#viewWealth");
+    var title = $("#trendTitle");
+    if (!flow || !wealth) { return; }
+    flow.style.display = view === "trends" ? "block" : "none";
+    wealth.style.display = view === "wealth" ? "block" : "none";
+    if (bT) { bT.classList.toggle("on", view === "trends"); bT.classList.toggle("gold", view !== "trends"); }
+    if (bW) { bW.classList.toggle("on", view === "wealth"); bW.classList.toggle("gold", view !== "wealth"); }
+    if (title) { title.textContent = view === "trends" ? "التدفقات والاتجاهات" : "تطور الثروة"; }
+  };
+  window.tfExportChangeCsv = function () {
+    var tbl = $("#changeCsvData");
+    if (!tbl) { return; }
+    var rows = [["التصنيف", "الحالية (سنتيم)", "السابقة (سنتيم)", "الفرق (سنتيم)"]];
+    tbl.querySelectorAll("tr").forEach(function (tr) {
+      var cells = [];
+      tr.querySelectorAll("td").forEach(function (td) { cells.push(td.textContent.trim()); });
+      if (cells.length) { rows.push(cells); }
+    });
+    var csv = rows.map(function (r) { return r.map(function (c) { return '"' + String(c).replace(/"/g, '""') + '"'; }).join(","); }).join("\n");
+    var blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "change-analysis.csv";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
   /* ── إضافة سريعة ── */
   window.tfQuickAdd = function (mode) {
     $$("[data-qa-mode]").forEach(function (el) {

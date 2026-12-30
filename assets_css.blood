@@ -670,6 +670,42 @@ svg.chart text { font-family: "Share Tech Mono", monospace; }
 .tx-extra-in { display: flex; flex-direction: column; gap: 12px; border: 1px solid var(--b); background: var(--card2); padding: 16px; margin-top: 10px; }
 .icon-btn.del:hover { color: var(--red); border-color: var(--red); }
 
+/* ── التحليلات ── */
+.an-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--b); flex-wrap: wrap; }
+.an-period { font-size: .62rem; letter-spacing: 1px; color: var(--t3); margin-top: 4px; }
+.an-ranges { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; }
+.range-btn {
+  font-family: "Rajdhani", sans-serif; font-size: .72rem; font-weight: 600;
+  padding: 4px 10px; border: 1px solid var(--b); color: var(--t2);
+  transition: all .13s; border-radius: 6px;
+}
+.range-btn:hover { border-color: var(--bHot); color: var(--t1); }
+.range-btn.on { border-color: var(--green); color: #06251a; background: var(--green); font-weight: 700; }
+.range-btn.custom { border-color: var(--amber); color: var(--amber); }
+.range-btn.custom.on { color: #241a02; background: var(--amber); }
+.range-btn.gold.on { border-color: var(--gold); color: var(--gold); background: color-mix(in srgb, var(--gold) 12%, transparent); }
+.an-custom { display: flex; align-items: center; gap: 8px; padding: 0 16px 12px; flex-wrap: wrap; }
+.an-custom input { max-width: 150px; font-family: "Share Tech Mono", monospace; font-size: .68rem; padding: 6px 8px; }
+.an-custom button {
+  font-family: "Rajdhani", sans-serif; font-weight: 700; font-size: .68rem;
+  border: 1px solid var(--green); color: var(--green); padding: 6px 12px; border-radius: 6px;
+}
+.mini-stat { position: relative; background: var(--card2); border: 1px solid var(--b); padding: 12px; overflow: hidden; }
+.mini-stat .glow { position: absolute; top: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, transparent, var(--mc, var(--t1)), transparent); }
+.mini-stat .mt { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; color: var(--t3); font-size: .68rem; }
+.mini-stat .mt svg { color: var(--mc, var(--t1)); }
+.mini-stat .mv { font-family: "Share Tech Mono", monospace; font-size: .95rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mini-stat .mv small { font-size: .55rem; color: var(--t4); font-weight: 400; }
+.mini-stat .ms { font-size: .6rem; color: var(--t4); margin-top: 4px; }
+.ca-toggle {
+  display: inline-flex; align-items: center; justify-content: space-between; gap: 8px;
+  border: 1px solid var(--dim); background: var(--trace); color: var(--gold);
+  padding: 8px 14px; font-size: .72rem; font-weight: 600; transition: all .13s;
+}
+.ca-toggle.on { border-color: var(--dim); }
+.ca-toggle .chev { transition: transform .3s; }
+.ca-toggle.on .chev { transform: rotate(180deg); }
+
 /* ── درج نزول التفاصيل (DrilldownDrawer) ── */
 .drill-wrap { position: fixed; inset: 0; z-index: 900; }
 .drill-back { position: absolute; inset: 0; background: rgba(2, 8, 5, .7); backdrop-filter: blur(2px); }
