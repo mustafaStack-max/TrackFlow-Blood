@@ -629,6 +629,47 @@ svg.chart text { font-family: "Share Tech Mono", monospace; }
 .hm-legend span { font-size: .6rem; color: var(--t3); }
 .hm-legend i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
 
+/* ── شريط الإحصاءات الموحد (StatsBar) ── */
+.statsbar { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--card); border: 1px solid var(--b); overflow: hidden; margin-bottom: 16px; }
+.statsbar .cell { padding: 16px; }
+.statsbar .cell + .cell { border-inline-start: 1px solid var(--b); }
+@media (max-width: 900px) { .statsbar { grid-template-columns: repeat(2, 1fr); } .statsbar .cell:nth-child(3) { border-inline-start: 0; } .statsbar .cell:nth-child(n+3) { border-top: 1px solid var(--b); } }
+.statsbar .cl { display: flex; align-items: center; gap: 6px; font-size: .75rem; color: var(--t4); }
+.statsbar .cl i { width: 6px; height: 6px; border-radius: 999px; display: inline-block; }
+.statsbar .cv { font-size: 1.2rem; font-weight: 700; margin-top: 6px; }
+.statsbar .cv small { font-size: .6rem; color: var(--t4); font-weight: 400; }
+
+/* ── شريط الفلاتر ── */
+.fx { display: flex; flex-direction: column; }
+.fx label { font-family: "Share Tech Mono", monospace; font-size: .6rem; letter-spacing: 1.5px; color: var(--t3); margin-bottom: 6px; }
+.fx input, .fx select { min-width: 130px; }
+.fsearch { position: relative; display: flex; align-items: center; }
+.fsearch svg { position: absolute; inset-inline-end: 10px; color: var(--t4); pointer-events: none; }
+.fsearch input { padding-inline-end: 34px; min-width: 180px; }
+.empty-line { text-align: center; padding: 40px 10px; color: var(--t4); font-size: .7rem; letter-spacing: 2px; }
+.pg-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--b); }
+.pg-row .mono { font-size: .65rem; color: var(--t4); }
+.btn:disabled, a.btn.disabled { opacity: .3; pointer-events: none; }
+
+/* ── نموذج المعاملة ── */
+.tx-type-toggle { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px; }
+.tt-btn {
+  padding: 10px; border: 1px solid var(--b); background: var(--card2); color: var(--t3);
+  font-family: "Rajdhani", sans-serif; font-weight: 700; font-size: .85rem; transition: all .13s;
+}
+.tt-btn[data-tt="expense"].on { border-color: var(--red); color: var(--red); background: rgba(255, 92, 92, .08); }
+.tt-btn[data-tt="income"].on { border-color: var(--green); color: var(--green); background: var(--trace); }
+.tx-more {
+  display: flex; align-items: center; justify-content: space-between; width: 100%;
+  border: 1px solid var(--b); background: var(--card2); color: var(--t2);
+  padding: 10px 14px; font-size: .78rem; font-weight: 600; transition: all .13s;
+}
+.tx-more.on { border-color: var(--dim); background: var(--trace); color: var(--green); }
+.tx-more .chev { transition: transform .3s; }
+.tx-more.on .chev { transform: rotate(180deg); }
+.tx-extra-in { display: flex; flex-direction: column; gap: 12px; border: 1px solid var(--b); background: var(--card2); padding: 16px; margin-top: 10px; }
+.icon-btn.del:hover { color: var(--red); border-color: var(--red); }
+
 /* ── درج نزول التفاصيل (DrilldownDrawer) ── */
 .drill-wrap { position: fixed; inset: 0; z-index: 900; }
 .drill-back { position: absolute; inset: 0; background: rgba(2, 8, 5, .7); backdrop-filter: blur(2px); }

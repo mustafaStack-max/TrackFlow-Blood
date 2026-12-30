@@ -82,7 +82,7 @@ pub fn account_type_icon(t: str) -> str {
 /// تسميات طرق الدفع.
 pub fn payment_method_label(m: str) -> str {
     match m {
-        "cash" => "نقداً"
+        "cash" => "نقدًا"
         "card" => "بطاقة"
         "transfer" => "تحويل"
         _ => "أخرى"
@@ -91,7 +91,7 @@ pub fn payment_method_label(m: str) -> str {
 
 /// تسمية نوع المعاملة.
 pub fn tx_type_label(t: str) -> str {
-    if t == "income" { "مدخول" } else { "مصروف" }
+    if t == "income" { "دخل" } else { "مصروف" }
 }
 
 /// أيقونات التصنيفات (14 كما في الأصل).

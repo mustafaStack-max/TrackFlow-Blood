@@ -336,6 +336,24 @@ pub const APP_JS: str = r###"(function () {
     if (e.key === "Escape") { tfDrillClose(); }
   });
 
+  /* ── نموذج المعاملة: تبديل النوع + خيارات إضافية ── */
+  window.tfTxType = function (btn, v) {
+    var modal = btn.closest(".modal");
+    if (!modal) { return; }
+    modal.querySelectorAll(".tt-btn").forEach(function (b) {
+      b.classList.toggle("on", b.getAttribute("data-tt") === v);
+    });
+    var hidden = modal.querySelector('[name="type"]');
+    if (hidden) { hidden.value = v; }
+    var amt = modal.querySelector('[name="amount"]');
+    if (amt) { amt.style.color = v === "income" ? "var(--green)" : "var(--red)"; }
+  };
+  window.tfToggleMore = function (btn) {
+    var box = btn.nextElementSibling;
+    if (box) { box.style.display = box.style.display === "none" ? "block" : "none"; }
+    btn.classList.toggle("on", box && box.style.display === "block");
+  };
+
   /* ── إضافة سريعة ── */
   window.tfQuickAdd = function (mode) {
     $$("[data-qa-mode]").forEach(function (el) {
