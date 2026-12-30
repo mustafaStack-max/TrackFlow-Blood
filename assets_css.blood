@@ -155,10 +155,15 @@ body.side-collapsed .nav-item { justify-content: center; padding: 10px 0; }
 .fp-links svg { color: var(--t3); flex-shrink: 0; }
 .foot-user:hover { background: var(--trace); }
 .avatar {
-  width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0;
-  display: grid; place-items: center; font-weight: 700; color: #06251a;
-  background: linear-gradient(135deg, var(--green), var(--cyan)); font-size: .9rem;
+  width: 32px; height: 32px; border-radius: 0; flex-shrink: 0;
+  display: grid; place-items: center; font-weight: 700; font-size: .65rem;
+  border: 1px solid rgba(0, 230, 118, .35); color: var(--green); background: rgba(0, 230, 118, .05);
+  font-family: 'Share Tech Mono', monospace;
 }
+.foot-user .meta .w { font-size: .55rem; color: var(--t4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+.foot-gear { border: none; background: none; color: var(--t4); cursor: pointer; padding: 4px; display: inline-flex; flex-shrink: 0; }
+.new-badge { font-size: .52rem; letter-spacing: 1px; padding: 2px 6px; border: 1px solid rgba(0,230,118,.3); color: var(--green); background: rgba(0,230,118,.06); }
+.fp-divider { border-top: 1px solid var(--b); margin: 6px 4px; }
 .foot-user .meta { min-width: 0; }
 .foot-user .meta .n { font-weight: 600; font-size: .85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .foot-user .meta .w { color: var(--t3); font-size: .72rem; font-family: "Share Tech Mono", monospace; }
