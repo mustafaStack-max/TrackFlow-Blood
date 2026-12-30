@@ -26,98 +26,188 @@ pub fn transfers_of(user_id: i64, limit: i64) -> std.Vec<TransferRow> needs { sq
     )?
 }
 
-pub fn page_transfers(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+/// صف التحويل مع ألوان الحسابين (Transfers.jsx يحلوّن أسماء الحسابات).
+@derive(sql.Row)
+pub struct TransferFull {
+    pub id: i64,
+    pub uuid: str,
+    pub from_account_id: i64,
+    pub to_account_id: i64,
+    pub amount_cents: i64,
+    pub fee_cents: i64,
+    pub description: str,
+    pub transfer_date: str,
+    pub from_name: str,
+    pub to_name: str,
+    pub from_color: str,
+    pub to_color: str,
+}
+
+pub fn transfers_full_of(user_id: i64) -> std.Vec<TransferFull> needs { sql.Db } fails { sql.Error } {
+    sql.query_as<TransferFull>(
+        "SELECT t.id, t.uuid, t.from_account_id, t.to_account_id, t.amount_cents, t.fee_cents, COALESCE(t.description, '') AS description, t.transfer_date, fa.name AS from_name, ta.name AS to_name, COALESCE(fa.color_hex, '#ff5c5c') AS from_color, COALESCE(ta.color_hex, '#00e676') AS to_color FROM transfers t JOIN accounts fa ON t.from_account_id = fa.id JOIN accounts ta ON t.to_account_id = ta.id WHERE t.user_id = ? AND t.deleted_at IS NULL ORDER BY t.transfer_date DESC, t.id DESC",
+        [sql.int(user_id)],
+    )?
+}
+
+/// d/m/Y HH:mm — fmtDate في Transfers.jsx.
+fn fmt_dmy_hm(raw: str) -> str {
+    if raw.len() < 10 {
+        return raw.clone()
+    }
+    let d: str = raw[8..10].clone()
+    let m: str = raw[5..7].clone()
+    let y: str = raw[0..4].clone()
+    if raw.len() >= 16 {
+        let hm: str = raw[11..16].clone()
+        return "$d/$m/$y $hm"
+    }
+    "$d/$m/$y"
+}
+
+pub fn page_transfers(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
     let .Some(user) = ctx.user else {
         return redirect("/login")
     }
-    let rows: std.Vec<TransferRow> = transfers_of(user.id, 50)?
+    let rows: std.Vec<TransferFull> = transfers_full_of(user.id)?
     let accs: std.Vec<AccountRow> = accounts_of(user.id)?
     let stats: NavStats = nav_stats(user.id)?
     let total_amount: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(amount_cents), 0) FROM transfers WHERE user_id = ? AND deleted_at IS NULL", [sql.int(user.id)])?
     let total_fees: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(fee_cents), 0) FROM transfers WHERE user_id = ? AND deleted_at IS NULL", [sql.int(user.id)])?
     let count: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM transfers WHERE user_id = ? AND deleted_at IS NULL", [sql.int(user.id)])?
+    // ترقيم 10 لكل صفحة (PAGE_SIZE في الأصل)
+    let page_raw: i64 = std.num.parse_i64(q_param(q, "page")) ?? 1
+    let page_n: i64 = if page_raw < 1 { 1 } else { page_raw }
+    let pages: i64 = (count + 9) / 10
+    if pages == 0 {
+        pages = 1
+    }
+    let safe_page: i64 = if page_n > pages { pages } else { page_n }
     let (flash, flash_type): (str, str) = flash_of(ctx)
-    let content: str = build_transfers_page(rows, accs, total_amount, total_fees, count, csrf)?
+    let content: str = build_transfers_page(rows, accs, total_amount, total_fees, count, safe_page, pages, csrf)?
     let page: str = app_shell("/transfers", "التحويلات", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)?
     html_response(200, page)
 }
 
-fn build_transfers_page(rows: std.Vec<TransferRow>, accs: std.Vec<AccountRow>, total_amount: i64, total_fees: i64, count: i64, csrf: str) -> str needs { sql.Db } fails { sql.Error } {
+fn build_transfers_page(rows: std.Vec<TransferFull>, accs: std.Vec<AccountRow>, total_amount: i64, total_fees: i64, count: i64, page_n: i64, pages: i64, csrf: str) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let total_txt: str = fmt_mad(total_amount)
     let fees_txt: str = fmt_mad(total_fees)
+    let fees_color: str = if total_fees > 0 { "var(--amber)" } else { "var(--t1)" }
     let plus_ic: str = icon("plus")
     let swap_ic: str = icon("swap")
-    let s: str = page_head("التحويلات", "تحويلاتك بين الحسابات — معزولة عن الإحصائيات", "<button class=\"btn btn-primary\" data-open=\"trModal\">$plus_ic تحويل جديد</button>")
-    s.push("<div class=\"grid g3\" style=\"margin-bottom:20px\">\n<div class=\"card\"><div class=\"kpi-lbl\">إجمالي المحوّل</div><div class=\"kpi-val amount priv\">$total_txt</div><div class=\"kpi-lbl\">MAD</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">إجمالي الرسوم</div><div class=\"kpi-val amount neg priv\">$fees_txt</div><div class=\"kpi-lbl\">MAD</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">عدد التحويلات</div><div class=\"kpi-val\">$count</div></div>\n</div>\n")
-    if rows.len() == 0 {
-        let emp: str = empty_state("", "لا توجد تحويلات بعد — سجّل أول سحب من البنك")
-        s.push("<div class=\"card\">$emp</div>")
-    } else {
-        let gear_ic: str = icon("gear")
-        let trash_ic: str = icon("trash")
-        s.push("<div class=\"card\" style=\"padding:0\"><div style=\"overflow-x:auto\"><table class=\"tbl\"><thead><tr><th>من</th><th>إلى</th><th>الوصف</th><th>التاريخ</th><th>المبلغ</th><th>الرسوم</th><th></th></tr></thead><tbody>\n")
-        for i in 0..rows.len() {
-            let r: TransferRow = rows.get(i) ?? TransferRow {
-                id: 0, uuid: "", from_account_id: 0, to_account_id: 0, amount_cents: 0, fee_cents: 0, description: "", transfer_date: "", from_name: "", to_name: "",
-            }
-            let amount_txt: str = fmt_mad(r.amount_cents)
-            let fee_txt: str = if r.fee_cents > 0 { fmt_mad(r.fee_cents) } else { "—" }
-            let from_name: str = esc(r.from_name)
-            let to_name: str = esc(r.to_name)
-            let tr_desc: str = esc(r.description)
-            let tr_date: str = r.transfer_date
-            let rid: str = "${r.id}"
-            s.push("<tr><td>$from_name</td><td>$to_name</td><td>$tr_desc</td><td class=\"mono\" style=\"color:var(--t3)\">$tr_date</td><td class=\"amount priv\">$amount_txt</td><td class=\"amount neg priv\">$fee_txt</td><td style=\"white-space:nowrap\"><button class=\"icon-btn\" data-open=\"trEdit$rid\" title=\"تعديل\">$gear_ic</button> <form method=\"post\" action=\"/transfers/$rid/delete\" style=\"display:inline\" data-confirm=\"هل تريد حذف هذا التحويل؟\" data-cmsg=\"هل تريد حذف هذا التحويل؟\" data-csubject=\"$from_name ← $to_name ($amount_txt MAD)\" data-cwarn=\"سيُرجع المبلغ إلى الحساب المصدر ولا يمكن التراجع عن هذا الإجراء.\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"icon-btn del\" type=\"submit\" title=\"حذف\">$trash_ic</button></form></td></tr>\n")
-            let modal: str = transfer_edit_modal(r.clone(), accs, csrf)
-            s.push(modal)
-        }
-        s.push("</tbody></table></div></div>\n")
-    }
     let _ = swap_ic
+    let gear_ic: str = icon("gear")
+    let trash_ic: str = icon("trash")
+    let arrow_ic: str = "<svg width=\"11\" height=\"11\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><path d=\"M17 10H4m5-6l-6 6 6 6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+    let s: str = page_head("التحويلات بين الحسابات", "سحب من البنك إلى المحفظة — تتحرك الأرصدة وتبقى خارج الإحصائيات", "<button class=\"btn btn-primary\" data-open=\"trModal\">$plus_ic تحويل جديد</button>")
+    // لماذا هذه الصفحة — توضيح العزل
+    s.push("<div style=\"border:1px solid color-mix(in srgb,var(--cyan) 22%,transparent);background:color-mix(in srgb,var(--cyan) 4%,transparent);padding:14px 20px;margin-bottom:20px\">\n<div class=\"ar\" style=\"font-size:.75rem;line-height:1.8;color:var(--t2)\"><b style=\"color:var(--cyan)\">التحويل ليس مصروفًا.</b> سحب النقود من البنك إلى المحفظة حركة بين جيوبك — تُسجَّل هنا فتتحرك الأرصدة فورًا، وتبقى خارج الاستهلاك الشهري والميزانيات والتحليلات نهائيًا.</div>\n</div>\n")
+    // SUMMARY — شبكة النقاط الموحّدة
+    s.push("<div class=\"statsbar\" style=\"grid-template-columns:repeat(3,1fr);margin-bottom:20px\">\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--cyan)\"></i>عدد التحويلات</div><div class=\"cv mono\">$count</div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--gold)\"></i>إجمالي المُحوَّل</div><div class=\"cv mono\">$total_txt <small>MAD</small></div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--amber)\"></i>إجمالي الرسوم</div><div class=\"cv mono\" style=\"color:$fees_color\">$fees_txt <small>MAD</small></div></div>\n</div>\n")
+    // TABLE — 8 أعمدة
+    let page_start: i64 = (page_n - 1) * 10
+    s.push("<div class=\"card\" style=\"padding:0;overflow:hidden\"><div style=\"overflow-x:auto\"><table class=\"tbl\"><thead><tr><th>#</th><th>من حساب</th><th>إلى حساب</th><th>الوصف</th><th>المبلغ</th><th>الرسوم</th><th>التاريخ</th><th>إجراءات</th></tr></thead><tbody>\n")
+    let mut_shown: i64 = 0
+    let mut_i: i64 = 0
+    for i in 0..rows.len() {
+        let r: TransferFull = rows.get(i) ?? TransferFull {
+            id: 0, uuid: "", from_account_id: 0, to_account_id: 0, amount_cents: 0, fee_cents: 0, description: "", transfer_date: "", from_name: "", to_name: "", from_color: "", to_color: "",
+        }
+        if i.to_i64() < page_start {
+            continue
+        }
+        if mut_shown >= 10 {
+            break
+        }
+        let idx: i64 = page_start + mut_shown + 1
+        let amount_txt: str = fmt_mad(r.amount_cents)
+        let fee_txt: str = if r.fee_cents > 0 { fmt_mad(r.fee_cents) } else { "—" }
+        let fee_color: str = if r.fee_cents > 0 { "var(--amber)" } else { "var(--t4)" }
+        let from_name: str = esc(r.from_name)
+        let to_name: str = esc(r.to_name)
+        let tr_desc: str = if r.description.len() > 0 { esc(r.description) } else { "—" }
+        let tr_date: str = fmt_dmy_hm(r.transfer_date)
+        let rid: str = "${r.id}"
+        s.push("<tr><td class=\"mono\" style=\"color:var(--t4)\">$idx</td><td><span class=\"mono\" style=\"color:${r.from_color}\">$from_name</span></td><td><span style=\"display:flex;align-items:center;gap:6px\"><span class=\"mono\" style=\"color:${r.to_color}\">$to_name</span>$arrow_ic</span></td><td>$tr_desc</td><td class=\"mono\" style=\"font-weight:600;color:var(--cyan)\">$amount_txt</td><td class=\"mono\" style=\"color:$fee_color\">$fee_txt</td><td class=\"mono\" style=\"color:var(--t3);font-size:.7rem\">$tr_date</td><td style=\"white-space:nowrap\"><div style=\"display:flex;gap:6px\"><button class=\"icon-btn\" data-open=\"trEdit$rid\" title=\"تعديل\">$gear_ic</button><form method=\"post\" action=\"/transfers/$rid/delete\" style=\"display:inline\" data-confirm=\"هل تريد حذف هذا التحويل؟\" data-cmsg=\"هل تريد حذف هذا التحويل؟\" data-csubject=\"$from_name ← $to_name ($amount_txt MAD)\" data-cwarn=\"سيُرجع المبلغ إلى الحساب المصدر ولا يمكن التراجع عن هذا الإجراء.\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"icon-btn del\" type=\"submit\" title=\"حذف\">$trash_ic</button></form></div></td></tr>\n")
+        let modal: str = transfer_edit_modal(TransferRow {
+            id: r.id, uuid: r.uuid.clone(), from_account_id: r.from_account_id, to_account_id: r.to_account_id, amount_cents: r.amount_cents, fee_cents: r.fee_cents, description: r.description.clone(), transfer_date: r.transfer_date.clone(), from_name: "", to_name: "",
+        }, accs, csrf)
+        s.push(modal)
+        mut_shown += 1
+    }
+    if count == 0 {
+        s.push("<tr><td colspan=\"8\"><div class=\"mono\" style=\"color:var(--t4);text-align:center;padding:40px 10px;font-size:.7rem;letter-spacing:2px\">// لا توجد تحويلات بعد — سجّل أول سحب من البنك //</div></td></tr>\n")
+    }
+    s.push("</tbody></table></div>\n")
+    // ترقيم الصفحات
+    if pages > 1 {
+        let prev_cls: str = if page_n == 1 { "opacity:.3;cursor:not-allowed" } else { "" }
+        let next_cls: str = if page_n == pages { "opacity:.3;cursor:not-allowed" } else { "" }
+        let prev_href: str = if page_n == 1 { "#" } else { "/transfers?page=${page_n - 1}" }
+        let next_href: str = if page_n == pages { "#" } else { "/transfers?page=${page_n + 1}" }
+        s.push("<div style=\"display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px;border-top:1px solid var(--b)\">\n<span class=\"mono\" style=\"font-size:.65rem;color:var(--t4)\">صفحة $page_n من $pages — $count تحويل</span>\n<div style=\"display:flex;gap:6px\">\n<a class=\"mono\" href=\"$prev_href\" style=\"border:1px solid var(--b);color:var(--t2);padding:4px 12px;font-size:.7rem;$prev_cls\">السابق</a>\n<a class=\"mono\" href=\"$next_href\" style=\"border:1px solid var(--b);color:var(--t2);padding:4px 12px;font-size:.7rem;$next_cls\">التالي</a>\n</div>\n</div>\n")
+    }
+    s.push("</div>\n")
     let create_modal: str = transfer_form_modal("trModal", "تحويل جديد", "/transfers", .None, accs, csrf)
     s.push(create_modal)
     s
 }
 
-fn transfer_fields(t: Option<TransferRow>, accs: std.Vec<AccountRow>) -> str {
+fn transfer_fields(t: Option<TransferRow>, accs: std.Vec<AccountRow>, modal_id: str) -> str needs { std.sys.Clock } {
+    // القيم الابتدائية
     let (amount, fee, desc, date): (str, str, str, str) = match t {
-        .Some(r) => (fmt_mad(r.amount_cents), if r.fee_cents > 0 { fmt_mad(r.fee_cents) } else { "" }, esc(r.description), r.transfer_date.clone())
-        .None => ("", "", "", "")
+        .Some(r) => (fmt_mad(r.amount_cents), if r.fee_cents > 0 { fmt_mad(r.fee_cents) } else { "" }, esc(r.description), datetime_local(r.transfer_date))
+        .None => ("", "", "", datetime_local(now_stamp()))
     }
-    let acc_opts: str = "<option value=\"\">— اختر حساباً —</option>"
-    let _ = acc_opts
-    let from_sel: str = "<option value=\"\">— من —</option>"
+    let swap_ic: str = "<svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\"><path d=\"M3 7h12l-3-3M17 13H5l3 3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+    // من حساب (المصدر) — خيارات «الاسم — الرصيد MAD»
+    let from_sel: str = "<option value=\"\" disabled selected>اختر حساب المصدر</option>"
     for i in 0..accs.len() {
         let a: AccountRow = accs.get(i) ?? AccountRow {
             id: 0, uuid: "", name: "", type: "cash", balance_cents: 0, currency: "MAD", color_hex: "", is_active: 1,
         }
         let mark: str = match t {
             .Some(r) => if a.id == r.from_account_id { " selected" } else { "" }
-            .None => ""
+            .None => if i == 0 { " selected" } else { "" }
         }
-        from_sel.push("<option value=\"${a.id}\"$mark>${esc(a.name)}</option>")
+        let bal: str = fmt_mad(a.balance_cents)
+        from_sel.push("<option value=\"${a.id}\"$mark data-balance=\"${a.balance_cents}\">${esc(a.name)} — $bal MAD</option>")
     }
-    let to_sel: str = "<option value=\"\">— إلى —</option>"
+    // إلى حساب (المستقبِل) — بلا حساب المصدر
+    let to_sel: str = "<option value=\"\" disabled selected>اختر حساب المستقبِل</option>"
     for i in 0..accs.len() {
         let a: AccountRow = accs.get(i) ?? AccountRow {
             id: 0, uuid: "", name: "", type: "cash", balance_cents: 0, currency: "MAD", color_hex: "", is_active: 1,
         }
-        let mark: str = match t {
-            .Some(r) => if a.id == r.to_account_id { " selected" } else { "" }
-            .None => ""
+        let skip: bool = match t {
+            .Some(r) => a.id == r.from_account_id
+            .None => i == 0
         }
-        to_sel.push("<option value=\"${a.id}\"$mark>${esc(a.name)}</option>")
+        if !skip {
+            let mark: str = match t {
+                .Some(r) => if a.id == r.to_account_id { " selected" } else { "" }
+                .None => if i == 1 { " selected" } else { "" }
+            }
+            let bal: str = fmt_mad(a.balance_cents)
+            to_sel.push("<option value=\"${a.id}\"$mark data-balance=\"${a.balance_cents}\">${esc(a.name)} — $bal MAD</option>")
+        }
     }
-    "<div class=\"form-grid\">\n<div class=\"field\"><label>// من حساب</label><select name=\"from_account_id\" required>$from_sel</select></div>\n<div class=\"field\"><label>// إلى حساب</label><select name=\"to_account_id\" required>$to_sel</select></div>\n<div class=\"field\"><label>// المبلغ</label><input name=\"amount\" value=\"$amount\" placeholder=\"0.00\" inputmode=\"decimal\" required></div>\n<div class=\"field\"><label>// الرسوم</label><input name=\"fee\" value=\"$fee\" placeholder=\"0.00\" inputmode=\"decimal\"></div>\n<div class=\"field\"><label>// التاريخ</label><input type=\"date\" name=\"transfer_date\" value=\"$date\" required></div>\n<div class=\"field\"><label>// الوصف</label><input name=\"description\" value=\"$desc\" placeholder=\"مثال: تحويل راتب\"></div>\n</div>"
+    "<div class=\"field\"><label >// من حساب (المصدر)</label><select name=\"from_account_id\" id=\"trFrom$modal_id\" required onchange=\"tfTrPreview('$modal_id')\">$from_sel</select></div>\n<div style=\"display:flex;justify-content:center\"><button type=\"button\" title=\"عكس الاتجاه\" onclick=\"tfTrSwap('$modal_id')\" style=\"width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid var(--b);color:var(--cyan);cursor:pointer;transition:all .3s\" onmouseover=\"this.style.transform='rotate(180deg)'\" onmouseout=\"this.style.transform='none'\">$swap_ic</button></div>\n<div class=\"field\"><label >// إلى حساب (المستقبِل)</label><select name=\"to_account_id\" id=\"trTo$modal_id\" required onchange=\"tfTrPreview('$modal_id')\">$to_sel</select></div>\n<div style=\"display:grid;grid-template-columns:1fr 110px;gap:12px\">\n<div class=\"field\"><label >// المبلغ (MAD)</label><input name=\"amount\" id=\"trAmount$modal_id\" value=\"$amount\" placeholder=\"0.00\" type=\"number\" min=\"0\" step=\"0.01\" inputmode=\"decimal\" required style=\"font-family:'Share Tech Mono',monospace;color:var(--cyan);font-size:1rem\" oninput=\"tfTrPreview('$modal_id')\"></div>\n<div class=\"field\"><label >// الرسوم</label><input name=\"fee\" id=\"trFee$modal_id\" value=\"$fee\" placeholder=\"0.00\" type=\"number\" min=\"0\" step=\"0.01\" inputmode=\"decimal\" style=\"font-family:'Share Tech Mono',monospace\" oninput=\"tfTrPreview('$modal_id')\"></div>\n</div>\n<div class=\"field\"><label >// الوصف</label><input name=\"description\" value=\"$desc\" placeholder=\"مثال: سحب من الصرّاف...\"></div>\n<div class=\"field\"><label >// التاريخ والوقت</label><input type=\"datetime-local\" name=\"transfer_date\" value=\"$date\" required style=\"font-family:'Share Tech Mono',monospace\"></div>\n<div id=\"trPrev$modal_id\" style=\"display:none;border:1px solid color-mix(in srgb,var(--cyan) 22%,transparent);background:color-mix(in srgb,var(--cyan) 4%,transparent);padding:12px 16px\">\n<div class=\"mono\" style=\"font-size:.62rem;letter-spacing:1.5px;color:var(--t4);margin-bottom:8px\">// معاينة الأثر</div>\n<div style=\"display:flex;align-items:center;justify-content:space-between;font-size:.72rem\"><span class=\"ar\" style=\"color:var(--t3)\">رصيد المصدر بعد التحويل</span><b class=\"mono\" id=\"trPrevVal$modal_id\" style=\"color:var(--t1)\"></b></div>\n<div class=\"ar\" id=\"trPrevWarn$modal_id\" style=\"display:none;color:var(--red);font-size:.7rem;margin-top:6px\">⚠ الرصيد غير كافٍ — سيُرفض الحفظ.</div>\n</div>"
 }
 
-fn transfer_form_modal(modal_id: str, title: str, action: str, existing: Option<TransferRow>, accs: std.Vec<AccountRow>, csrf: str) -> str {
-    let fields: str = transfer_fields(existing, accs)
+/// "Y-m-d HH:MM[:SS]" → "Y-m-dTHH:MM" لـ datetime-local.
+fn datetime_local(raw: str) -> str {
+    let base: str = if raw.len() >= 16 { raw[0..16].clone() } else if raw.len() >= 10 { "$raw:00" } else { raw.clone() }
+    base.replace(" ", "T")
+}
+
+fn transfer_form_modal(modal_id: str, title: str, action: str, existing: Option<TransferRow>, accs: std.Vec<AccountRow>, csrf: str) -> str needs { std.sys.Clock } {
+    let fields: str = transfer_fields(existing, accs, modal_id)
     let csrf_input: str = if csrf.len() > 0 { "<input type=\"hidden\" name=\"_token\" value=\"$csrf\">" } else { "" }
-    "<div class=\"overlay\" id=\"$modal_id\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>$title</h3><button class=\"x-btn\" onclick=\"tfClose('$modal_id')\">✕</button></div>\n<form method=\"POST\" action=\"$action\">$fields$csrf_input<button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">حفظ التحويل</button></form></div></div>"
+    "<div class=\"overlay\" id=\"$modal_id\" style=\"display:none\"><div class=\"modal\" style=\"max-width:480px\"><div class=\"modal-h\"><h3>$title</h3><button class=\"x-btn\" onclick=\"tfClose('$modal_id')\">✕</button></div>\n<form method=\"POST\" action=\"$action\">$fields$csrf_input<button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">// تنفيذ التحويل //</button></form></div></div>"
 }
 
-fn transfer_edit_modal(move r: TransferRow, accs: std.Vec<AccountRow>, csrf: str) -> str {
+fn transfer_edit_modal(move r: TransferRow, accs: std.Vec<AccountRow>, csrf: str) -> str needs { std.sys.Clock } {
     let rid: str = "${r.id}"
     let action: str = "/transfers/$rid/update"
     transfer_form_modal("trEdit$rid", "تعديل التحويل", action, .Some(r), accs, csrf)
@@ -163,7 +253,7 @@ pub fn handle_transfer_store(req: http.Request, ctx: Ctx) -> http.Response needs
         "INSERT INTO transfers(uuid, user_id, from_account_id, to_account_id, amount_cents, fee_cents, currency, description, transfer_date, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, 'MAD', ?, ?, ?, ?)",
         [sql.text(uuid_v4()?), sql.int(user.id), sql.int(from_id), sql.int(to_id), sql.int(amount), sql.int(fee), sql.text(form_str(pairs, "description")), sql.text(normalize_stamp(form_str(pairs, "transfer_date"))), sql.text(stamp), sql.text(stamp)],
     )?
-    back_with_ok(ctx, "/transfers", "تم التحويل بنجاح")?
+    back_with_ok(ctx, "/transfers", "تم التحويل بنجاح.")?
 }
 
 pub fn handle_transfer_update(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
@@ -211,7 +301,7 @@ pub fn handle_transfer_update(req: http.Request, ctx: Ctx) -> http.Response need
         "UPDATE transfers SET from_account_id = ?, to_account_id = ?, amount_cents = ?, fee_cents = ?, description = ?, transfer_date = ?, updated_at = ? WHERE id = ?",
         [sql.int(from_id), sql.int(to_id), sql.int(amount), sql.int(fee), sql.text(form_str(pairs, "description")), sql.text(normalize_stamp(form_str(pairs, "transfer_date"))), sql.text(stamp), sql.int(id)],
     )?
-    back_with_ok(ctx, "/transfers", "تم تحديث التحويل")?
+    back_with_ok(ctx, "/transfers", "تم تعديل التحويل بنجاح.")?
 }
 
 pub fn handle_transfer_destroy(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
@@ -229,7 +319,7 @@ pub fn handle_transfer_destroy(req: http.Request, ctx: Ctx) -> http.Response nee
     let _ = sql.exec("UPDATE accounts SET balance_cents = balance_cents - ? WHERE id = ?", [sql.int(old.amount_cents), sql.int(old.to_account_id)])?
     let stamp: str = now_stamp()
     let _ = sql.exec("UPDATE transfers SET deleted_at = ?, updated_at = ? WHERE id = ?", [sql.text(stamp), sql.text(stamp), sql.int(id)])?
-    back_with_ok(ctx, "/transfers", "تم حذف التحويل")?
+    back_with_ok(ctx, "/transfers", "تم حذف التحويل بنجاح.")?
 }
 
 fn transfer_by_id(user_id: i64, id: i64) -> Option<TransferRow> needs { sql.Db } fails { sql.Error } {

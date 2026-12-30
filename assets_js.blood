@@ -812,6 +812,43 @@ pub const APP_JS: str = r###"(function () {
     fr.readAsText(f);
   });
 
+  /* ── التحويلات: عكس الاتجاه + معاينة الأثر (صفحة التحويلات) ── */
+  window.tfTrSwap = function (mid) {
+    var f = $("#trFrom" + mid), t = $("#trTo" + mid);
+    if (!f || !t) { return; }
+    // خيارات الهدف تُستبعد المصدر — أعِد بناء القائمتين بالمبادلة
+    var fv = f.value, tv = t.value;
+    var fOpts = Array.prototype.slice.call(f.options);
+    var tOpts = Array.prototype.slice.call(t.options);
+    // أزل الخيار المعطّل الأول من كل قائمة
+    f.innerHTML = ""; t.innerHTML = "";
+    fOpts.slice(1).forEach(function (o) { f.appendChild(o.cloneNode(true)); });
+    tOpts.slice(1).forEach(function (o) { t.appendChild(o.cloneNode(true)); });
+    f.value = tv || f.options[0] && f.options[0].value || "";
+    t.value = fv || "";
+    // استبعد المصدر الجديد من قائمة الهدف
+    var tKeep = Array.prototype.slice.call(t.options).filter(function (o) { return o.value !== f.value; });
+    t.innerHTML = "";
+    tKeep.forEach(function (o) { t.appendChild(o); });
+    if (!t.value) { t.value = tKeep.length ? tKeep[0].value : ""; }
+    tfTrPreview(mid);
+  };
+  window.tfTrPreview = function (mid) {
+    var f = $("#trFrom" + mid), amt = $("#trAmount" + mid), fee = $("#trFee" + mid);
+    var box = $("#trPrev" + mid), val = $("#trPrevVal" + mid), warn = $("#trPrevWarn" + mid);
+    if (!f || !amt || !box || !val) { return; }
+    var sel = f.options[f.selectedIndex];
+    var bal = sel ? parseFloat(sel.getAttribute("data-balance") || "0") / 100 : 0;
+    var a = parseFloat(amt.value || "0") || 0;
+    var fe = parseFloat((fee && fee.value) || "0") || 0;
+    if (!sel || !sel.value || amt.value === "") { box.style.display = "none"; return; }
+    var after = bal - a - fe;
+    box.style.display = "block";
+    val.textContent = after.toFixed(2) + " MAD";
+    val.style.color = after < 0 ? "var(--red)" : "var(--t1)";
+    if (warn) { warn.style.display = after < 0 ? "block" : "none"; }
+  };
+
   /* ── الوكيل الذكي ── */
   // بحث المحادثات في الشريط الجانبي (تصفية فورية)
   var convSearch = $("#convSearch");
