@@ -81,11 +81,14 @@ fn build_dashboard(user: UserInfo, stats: NavStats, win: RangeWindow, range_key:
     let predict_html: str = if d > 0 && total_days > d && expense > 0 {
         let proj: i64 = expense / d * total_days
         let proj_txt: str = fmt_mad(proj)
-        "<div class=\"kpi-pred\"><span class=\"mono\">$proj_txt MAD</span><span>متوقع نهاية الفترة</span></div>"
+        "<div class=\"kpi-pred\"><span class=\"mono\">$proj_txt MAD</span><span>متوقع نهاية الشهر</span></div>"
     } else {
         ""
     }
-    let stamp: str = now_stamp()
+    // nowStamp(): toLocaleString('ar-MA', medium/short) — «30 دجن 2026، 21:51»
+    let now_d: std.time.Date = now_local().date
+    let now_t: std.time.TimeOfDay = now_local().time
+    let stamp: str = "${now_d.day.to_u32()} ${ar_month_short(now_d.month.to_u32())} ${now_d.year}، ${p2(now_t.hour.to_u32())}:${p2(now_t.minute.to_u32())}"
     let s: str = page_head("لوحة التحكم", "نظرة شاملة على حركة أموالك — $m_label", "<span class=\"mono\" style=\"color:var(--t3);font-size:.68rem\">$stamp</span>")
     // 5 بطاقات KPI (DashboardKpisSection)
     let i_exp: str = icon("receipt")
@@ -94,11 +97,12 @@ fn build_dashboard(user: UserInfo, stats: NavStats, win: RangeWindow, range_key:
     let i_tx: str = icon("lightning")
     let i_wallet: str = icon("wallet")
     s.push("<div class=\"grid g5\" style=\"margin-bottom:20px\">\n")
-    s.push("<div class=\"kpi-card\" style=\"--kc:var(--red)\"><i class=\"glow\"></i><div class=\"top\">$i_exp<span class=\"tag\">$m_label</span></div><div class=\"val priv\">$exp_txt MAD</div><div class=\"sub\">$exp_delta</div><div class=\"lbl\">إجمالي المصروف</div>$predict_html</div>\n")
-    s.push("<div class=\"kpi-card\" style=\"--kc:var(--green)\"><i class=\"glow\"></i><div class=\"top\">$i_inc<span class=\"tag\">$m_label</span></div><div class=\"val priv\">$inc_txt MAD</div><div class=\"sub\">$inc_delta</div><div class=\"lbl\">إجمالي الدخل</div></div>\n")
-    s.push("<div class=\"kpi-card\" style=\"--kc:var(--amber)\"><i class=\"glow\"></i><div class=\"top\">$i_scale<span class=\"tag\">BALANCE</span></div><div class=\"val priv\">$net_txt MAD</div><div class=\"lbl\">صافي الفترة</div></div>\n")
+    s.push("<div class=\"kpi-card\" style=\"--kc:var(--red)\"><i class=\"glow\"></i><div class=\"top\">$i_exp<span class=\"tag\">$m_label</span></div><div class=\"val\">$exp_txt MAD</div><div class=\"sub\">$exp_delta</div><div class=\"lbl\">إجمالي المصروف</div>$predict_html</div>\n")
+    s.push("<div class=\"kpi-card\" style=\"--kc:var(--green)\"><i class=\"glow\"></i><div class=\"top\">$i_inc<span class=\"tag\">$m_label</span></div><div class=\"val\">$inc_txt MAD</div><div class=\"sub\">$inc_delta</div><div class=\"lbl\">إجمالي الدخل</div></div>\n")
+    s.push("<div class=\"kpi-card\" style=\"--kc:var(--amber)\"><i class=\"glow\"></i><div class=\"top\">$i_scale<span class=\"tag\">BALANCE</span></div><div class=\"val\">$net_txt MAD</div><div class=\"lbl\">صافي الفترة</div></div>\n")
     s.push("<div class=\"kpi-card\" style=\"--kc:var(--cyan)\"><i class=\"glow\"></i><div class=\"top\">$i_tx<span class=\"tag\">COUNT</span></div><div class=\"val\">$tx_count</div><div class=\"lbl\">عدد العمليات</div></div>\n")
-    s.push("<div class=\"kpi-card\" style=\"--kc:var(--gold)\"><i class=\"glow\"></i><div class=\"top\">$i_wallet<span class=\"tag\">TOTAL</span></div><div class=\"val priv\">$wealth_txt MAD</div><div class=\"sub mono\" style=\"color:var(--t3);font-size:.62rem\">${stats.accounts} حساب</div><div class=\"lbl\">الثروة الإجمالية</div></div>\n")
+    let eye_ic: str = "<svg width=\"11\" height=\"11\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\"><path d=\"M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z\" stroke-linejoin=\"round\"/><circle cx=\"10\" cy=\"10\" r=\"2.6\"/></svg>"
+    s.push("<div class=\"kpi-card\" style=\"--kc:var(--gold)\"><i class=\"glow\"></i><div class=\"top\">$i_wallet<span class=\"tag\">TOTAL</span></div><div class=\"val priv\">$wealth_txt MAD<button type=\"button\" class=\"priv-eye-btn\" data-privacy-btn onclick=\"tfTogglePrivacy()\">$eye_ic</button></div><div class=\"sub mono\" style=\"color:var(--t3);font-size:.62rem\">${stats.accounts} حساب</div><div class=\"lbl\">الثروة الإجمالية</div></div>\n")
     s.push("</div>\n")
     // الحسابات — نظرة سريعة (AccountsQuickView)
     s.push(accounts_quick_view(uid, m_start, m_end)?)
@@ -151,7 +155,7 @@ fn build_dashboard(user: UserInfo, stats: NavStats, win: RangeWindow, range_key:
     // مقارنة الفئات (أشرطة) + التصنيفات (دونات)
     let donut_segs: std.Vec<DonutSeg> = category_donut_data(uid, m_start)?
     let donut_svg: str = svg_donut(donut_segs)
-    let top_bars: std.Vec<BarItem> = top_categories_data(uid, m_start)?
+    let top_bars: std.Vec<BarItem> = top_categories_data(uid, m_start, m_end)?
     let bars_html: str = ranked_bars_html(top_bars)
     let donut_total: i64 = 0
     for i in 0..donut_segs.len() {
@@ -170,41 +174,53 @@ fn build_dashboard(user: UserInfo, stats: NavStats, win: RangeWindow, range_key:
         legend.push("<div class=\"dl-row\" onclick=\"tfDrill('category','$sid','$lbl','$color')\"><span class=\"dl-name\"><i style=\"background:$color\"></i>$lbl</span><span class=\"dl-val\"><span class=\"mono\" style=\"color:var(--t3)\">$amt</span><span class=\"dl-pct\" style=\"color:$color;border-color:color-mix(in srgb,$color 27%,transparent);background:color-mix(in srgb,$color 8%,transparent)\"><span dir=\"ltr\">$pct_txt</span></span></span></div>")
     }
     legend.push("</div>")
-    s.push("<div class=\"grid g2\" style=\"margin-bottom:20px\">\n<div class=\"card\"><div class=\"card-h\"><div class=\"card-t\">مقارنة الفئات</div><span class=\"panel-badge\">$m_label</span></div>$bars_html</div>\n<div class=\"card\"><div class=\"card-h\"><div class=\"card-t\">التصنيفات</div><span class=\"panel-badge\">$m_label</span></div><div style=\"display:flex;justify-content:center\">$donut_svg</div>$legend</div>\n</div>\n")
+    s.push("<div class=\"fh-grid\" style=\"margin-bottom:20px\">\n<div class=\"card\"><div class=\"card-h\"><div class=\"card-t\">مقارنة الفئات</div><span class=\"panel-badge\">$m_label</span></div>$bars_html</div>\n<div class=\"card\"><div class=\"card-h\"><div class=\"card-t\">التصنيفات</div><span class=\"panel-badge\">$m_label</span></div><div style=\"display:flex;justify-content:center\">$donut_svg</div>$legend</div>\n</div>\n")
     // الحسابات وتدفق الأموال + خريطة الحرارة (FlowAndHeatmapSection)
     let account_bars: std.Vec<AccountBar> = account_bar_data(uid, m_start, m_end)?
     let acc_chart: str = account_bar_chart_html(account_bars)
     let (sankey_nodes, sankey_links): (std.Vec<SankeyNode>, std.Vec<SankeyLink>) = sankey_data(uid, m_start, m_end)?
     let sankey_svg: str = sankey_svg_html(sankey_nodes, sankey_links)
-    let heat_cells: std.Vec<HeatCell> = heatmap_data(uid, 182)?
+    // buildHeatmap: heatSince = max(win.start, win.end - 6 أشهر) والوسم يتبع ذلك
+    let heat_cap: str = std.time.format_date(std.time.add_days(parse_date_or(win.end, now_local().date), -182))
+    let (heat_start, heat_lbl): (str, str) = if win.start < heat_cap {
+        (heat_cap.clone(), "آخر 6 أشهر".clone())
+    } else {
+        (win.start.clone(), m_label.clone())
+    }
+    let heat_days: u64 = (an_days_between(heat_start, win.end) + 1).to_u64()
+    let heat_cells: std.Vec<HeatCell> = heatmap_data(uid, heat_days, win.end)?
     let today: str = today_iso()
     let heat_html: str = heatmap_html(heat_cells, "آخر 6 أشهر", today)
-    let fire_ic: str = icon("fire")
-    s.push("<div class=\"fh-grid\" style=\"margin-bottom:20px\">\n<div class=\"card\"><div class=\"card-h\"><div class=\"card-t\">الحسابات وتدفق الأموال</div><div style=\"display:flex;gap:6px\"><button type=\"button\" class=\"range-btn on\" id=\"flowAccBtn\" onclick=\"tfFlowView('accounts')\">حسب الحساب</button><button type=\"button\" class=\"range-btn\" id=\"flowSankeyBtn\" onclick=\"tfFlowView('sankey')\">فين مشات الفلوس</button></div></div>\n<div id=\"flowAccounts\">$acc_chart</div>\n<div id=\"flowSankey\" style=\"display:none\">$sankey_svg</div>\n</div>\n<div class=\"card\"><div class=\"card-h\"><div class=\"card-t\">$fire_ic خريطة حرارة الإنفاق</div><span class=\"panel-badge\">آخر 6 أشهر</span></div>$heat_html</div>\n</div>\n")
+
+    s.push("<div class=\"fh-grid\" style=\"margin-bottom:20px\">\n<div class=\"card\"><div class=\"card-h\"><div class=\"card-t\">الحسابات وتدفق الأموال</div><div style=\"display:flex;gap:6px\"><button type=\"button\" class=\"range-btn on\" id=\"flowAccBtn\" onclick=\"tfFlowView('accounts')\">حسب الحساب</button><button type=\"button\" class=\"range-btn\" id=\"flowSankeyBtn\" onclick=\"tfFlowView('sankey')\">فين مشات الفلوس</button></div></div>\n<div id=\"flowAccounts\">$acc_chart</div>\n<div id=\"flowSankey\" style=\"display:none\">$sankey_svg</div>\n</div>\n<div class=\"card\"><div class=\"card-h\"><div class=\"card-t\">خريطة حرارة الإنفاق</div><span class=\"panel-badge\">$heat_lbl</span></div>$heat_html</div>\n</div>\n")
     // آخر العمليات (7 أعمدة، 10 صفوف، مع التحويلات)
-    s.push(recent_transactions_table(uid, 10, m_label)?)
+    s.push(recent_transactions_table(uid, 10, m_label, m_start, m_end)?)
     // درج Drilldown
     s.push(drill_drawer_html())
     s
 }
 
-/// شارة مقارنة (TrendBadge): ▲/▼ X% عن الفترة السابقة.
+/// شارة مقارنة (TrendBadge): ▲/▼ X% بعُشر واحد — لا شيء دون أساس سابق.
 fn trend_badge(cur: i64, prev: i64, invert: bool) -> str {
+    // pctChange: previous <= 0 → null → لا تُعرض الشارة إطلاقاً
     if prev <= 0 {
-        return "<span class=\"mono\" style=\"color:var(--t3);font-size:.62rem\">— 0%</span>"
+        return ""
     }
-    let pct: i64 = (cur - prev) * 100 / prev
-    if pct == 0 {
-        return "<span class=\"mono\" style=\"color:var(--t3);font-size:.62rem\">— 0%</span>"
+    // round(((cur - prev) / prev) * 100, 1)
+    let raw: f64 = (cur.to_f64() - prev.to_f64()) / prev.to_f64() * 100.0
+    let scaled: i64 = if raw >= 0.0 { (raw * 10.0 + 0.5).to_i64() } else { (raw * 10.0 - 0.5).to_i64() }
+    if scaled == 0 {
+        return "<span class=\"mono\" style=\"color:var(--t3);font-size:.62rem\"><span dir=\"ltr\">— 0%</span></span>"
     }
-    let good: bool = if invert { pct < 0 } else { pct > 0 }
-    let cls: str = if good { "up" } else { "down" }
-    if pct > 0 {
-        "<span class=\"kpi-delta $cls\"><span dir=\"ltr\">▲ $pct%</span> عن الفترة السابقة</span>"
-    } else {
-        let npct: i64 = 0 - pct
-        "<span class=\"kpi-delta $cls\"><span dir=\"ltr\">▼ $npct%</span> عن الفترة السابقة</span>"
-    }
+    let whole: i64 = scaled / 10
+    let frac: i64 = if scaled < 0 { 0 - (scaled % 10) } else { scaled % 10 }
+    let abs_w: i64 = if whole < 0 { 0 - whole } else { whole }
+    let num_txt: str = if frac == 0 { "$abs_w" } else { "$abs_w.$frac" }
+    let up: bool = scaled > 0
+    let good: bool = if invert { !up } else { up }
+    let color: str = if good { "var(--green)" } else { "var(--red)" }
+    let arrow: str = if up { "▲" } else { "▼" }
+    "<span class=\"mono\" style=\"color:$color;font-size:.62rem;font-weight:700\"><span dir=\"ltr\">$arrow $num_txt%</span></span>"
 }
 
 /// قسم «// الحسابات — نظرة سريعة» (AccountsQuickView).
@@ -232,11 +248,10 @@ fn accounts_quick_view(uid: i64, start: str, end: str) -> str needs { sql.Db } f
 }
 
 /// جدول آخر العمليات: 7 أعمدة و10 صفوف تشمل التحويلات (RecentTransactionsTable).
-fn recent_transactions_table(uid: i64, limit: i64, m_label: str) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    let txs: std.Vec<TxJoinRow> = sql.query_as<TxJoinRow>("SELECT t.id AS id, t.uuid AS uuid, COALESCE(t.description, '') AS description, t.type AS type, t.amount_cents AS amount_cents, t.transaction_date AS transaction_date, t.payment_method AS payment_method, COALESCE(c.name, 'غير مصنف') AS category_name, COALESCE(c.color_hex, '#5c7269') AS category_color, a.name AS account_name FROM transactions t LEFT JOIN categories c ON t.category_id = c.id JOIN accounts a ON t.account_id = a.id WHERE t.user_id = ? AND t.deleted_at IS NULL ORDER BY t.transaction_date DESC, t.id DESC LIMIT ?", [sql.int(uid), sql.int(limit)])?
-    let trs: std.Vec<TransferRow> = sql.query_as<TransferRow>("SELECT t.id AS id, t.uuid AS uuid, t.from_account_id AS from_account_id, t.to_account_id AS to_account_id, t.amount_cents AS amount_cents, t.fee_cents AS fee_cents, COALESCE(t.description, '') AS description, t.transfer_date AS transfer_date, af.name AS from_name, at2.name AS to_name FROM transfers t JOIN accounts af ON t.from_account_id = af.id JOIN accounts at2 ON t.to_account_id = at2.id WHERE t.user_id = ? AND t.deleted_at IS NULL ORDER BY t.transfer_date DESC, t.id DESC LIMIT ?", [sql.int(uid), sql.int(limit)])?
-    let receipt_ic: str = icon("receipt")
-    let out: str = "<div class=\"card\" style=\"padding:0\"><div class=\"tbl-h\"><div class=\"card-t\">$receipt_ic آخر العمليات</div><span class=\"panel-badge\">$m_label</span></div><div style=\"overflow-x:auto\"><table class=\"tbl\"><thead><tr><th>#</th><th>الوصف</th><th>النوع</th><th>الحساب</th><th>الفئة</th><th>التاريخ</th><th>المبلغ</th></tr></thead><tbody>\n"
+fn recent_transactions_table(uid: i64, limit: i64, m_label: str, start: str, end: str) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let txs: std.Vec<TxJoinRow> = sql.query_as<TxJoinRow>("SELECT t.id AS id, t.uuid AS uuid, COALESCE(t.description, '') AS description, t.type AS type, t.amount_cents AS amount_cents, t.transaction_date AS transaction_date, t.payment_method AS payment_method, COALESCE(c.name, 'غير مصنف') AS category_name, COALESCE(c.color_hex, '#5c7269') AS category_color, a.name AS account_name FROM transactions t LEFT JOIN categories c ON t.category_id = c.id JOIN accounts a ON t.account_id = a.id WHERE t.user_id = ? AND t.deleted_at IS NULL AND t.transaction_date >= ? AND t.transaction_date <= ? ORDER BY t.transaction_date DESC, t.id DESC LIMIT ?", [sql.int(uid), sql.text(start), sql.text(end), sql.int(limit)])?
+    let trs: std.Vec<TransferRow> = sql.query_as<TransferRow>("SELECT t.id AS id, t.uuid AS uuid, t.from_account_id AS from_account_id, t.to_account_id AS to_account_id, t.amount_cents AS amount_cents, t.fee_cents AS fee_cents, COALESCE(t.description, '') AS description, t.transfer_date AS transfer_date, af.name AS from_name, at2.name AS to_name FROM transfers t JOIN accounts af ON t.from_account_id = af.id JOIN accounts at2 ON t.to_account_id = at2.id WHERE t.user_id = ? AND t.deleted_at IS NULL AND t.transfer_date >= ? AND t.transfer_date <= ? ORDER BY t.transfer_date DESC, t.id DESC LIMIT ?", [sql.int(uid), sql.text(start), sql.text(end), sql.int(limit)])?
+    let out: str = "<div class=\"card\" style=\"padding:0\"><div class=\"tbl-h\"><div class=\"card-t\">آخر العمليات</div><span class=\"panel-badge\">$m_label</span></div><div style=\"overflow-x:auto\"><table class=\"tbl\"><thead><tr><th>#</th><th>الوصف</th><th>النوع</th><th>الحساب</th><th>الفئة</th><th>التاريخ</th><th>المبلغ</th></tr></thead><tbody>\n"
     // دمج المعاملات + التحويلات بترتيب تنازلي ثم أخذ الحد المطلوب
     let shown: i64 = 0
     let ti: u64 = 0
@@ -285,7 +300,7 @@ fn tx_table_row(r: TxJoinRow, idx: i64) -> str {
     let cat_color: str = r.category_color
     let acc_name: str = esc(r.account_name)
     let tx_date: str = fmt_dmy(r.transaction_date)
-    "<tr><td class=\"mono\" style=\"color:var(--t4)\">$idx</td><td>$desc</td><td class=\"mono\" style=\"color:$type_color;font-weight:600\">$type_lbl</td><td class=\"mono\" style=\"color:var(--cyan)\">$acc_name</td><td><span class=\"cat-chip\" style=\"color:$cat_color;border-color:color-mix(in srgb,$cat_color 27%,transparent);background:color-mix(in srgb,$cat_color 8%,transparent)\">$cat_name</span></td><td class=\"mono\" style=\"color:var(--t3)\">$tx_date</td><td class=\"amount $amount_cls priv\">$sign$amount</td></tr>\n"
+    "<tr><td class=\"mono\" style=\"color:var(--t4)\">$idx</td><td>$desc</td><td class=\"mono\" style=\"color:$type_color;font-weight:600\">$type_lbl</td><td class=\"mono\" style=\"color:var(--cyan)\">$acc_name</td><td><span class=\"cat-chip\" style=\"color:$cat_color;border-color:color-mix(in srgb,$cat_color 27%,transparent);background:color-mix(in srgb,$cat_color 8%,transparent)\">$cat_name</span></td><td class=\"mono\" style=\"color:var(--t3)\">$tx_date</td><td class=\"amount $amount_cls\">$sign$amount</td></tr>\n"
 }
 
 /// صف تحويل في جدول لوحة التحكم.
@@ -295,7 +310,7 @@ fn transfer_table_row(r: TransferRow, idx: i64) -> str {
     let from_name: str = esc(r.from_name)
     let to_name: str = esc(r.to_name)
     let tx_date: str = fmt_dmy(r.transfer_date)
-    "<tr><td class=\"mono\" style=\"color:var(--t4)\">$idx</td><td>$desc</td><td class=\"mono\" style=\"color:var(--cyan);font-weight:600\">تحويل</td><td class=\"mono\" style=\"color:var(--cyan)\">$from_name ← $to_name</td><td><span class=\"cat-chip\" style=\"color:var(--cyan);border-color:color-mix(in srgb,var(--cyan) 27%,transparent);background:color-mix(in srgb,var(--cyan) 8%,transparent)\">تحويل</span></td><td class=\"mono\" style=\"color:var(--t3)\">$tx_date</td><td class=\"amount\" style=\"color:var(--cyan)\">⇄$amount</td></tr>\n"
+    "<tr><td class=\"mono\" style=\"color:var(--t4)\">$idx</td><td>$desc</td><td class=\"mono\" style=\"color:var(--red);font-weight:600\">مصروف</td><td class=\"mono\" style=\"color:var(--cyan)\">$from_name ← $to_name</td><td><span class=\"cat-chip\" style=\"color:var(--cyan);border-color:color-mix(in srgb,var(--cyan) 27%,transparent);background:color-mix(in srgb,var(--cyan) 8%,transparent)\">تحويل</span></td><td class=\"mono\" style=\"color:var(--t3)\">$tx_date</td><td class=\"amount\" style=\"color:var(--cyan)\">⇄$amount</td></tr>\n"
 }
 
 /// تحويل "2026-12-31 [HH:MM[:SS]]" إلى "31/12/2026".
@@ -411,10 +426,10 @@ struct DonutRow {
     cnt: i64,
 }
 
-pub fn top_categories_data(user_id: i64, start: str) -> std.Vec<BarItem> needs { sql.Db } fails { sql.Error } {
+pub fn top_categories_data(user_id: i64, start: str, end: str) -> std.Vec<BarItem> needs { sql.Db } fails { sql.Error } {
     sql.query_as<DonutRow>(
-        "SELECT c.id AS id, c.name AS label, COALESCE(SUM(t.amount_cents), 0) AS cents, c.color_hex AS color, COUNT(t.id) AS cnt FROM transactions t JOIN categories c ON t.category_id = c.id WHERE t.user_id = ? AND t.type = 'expense' AND t.deleted_at IS NULL AND t.transaction_date >= ? GROUP BY c.id ORDER BY cents DESC LIMIT 6",
-        [sql.int(user_id), sql.text(start)],
+        "SELECT COALESCE(c.id, 0) AS id, COALESCE(c.name, 'غير مصنف') AS label, COALESCE(SUM(t.amount_cents), 0) AS cents, COALESCE(c.color_hex, '#5a8068') AS color, COUNT(t.id) AS cnt FROM transactions t LEFT JOIN categories c ON t.category_id = c.id WHERE t.user_id = ? AND t.type = 'expense' AND t.deleted_at IS NULL AND t.transaction_date >= ? AND t.transaction_date <= ? GROUP BY t.category_id, c.name, c.color_hex ORDER BY cents DESC",
+        [sql.int(user_id), sql.text(start), sql.text(end)],
     ).map(|r| BarItem {
         id: r.id,
         label: r.label.clone(),
@@ -424,19 +439,24 @@ pub fn top_categories_data(user_id: i64, start: str) -> std.Vec<BarItem> needs {
     })?
 }
 
-pub fn heatmap_data(user_id: i64, days: u64) -> std.Vec<HeatCell> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    let today: std.time.Date = now_local().date
+pub fn heatmap_data(user_id: i64, days: u64, end_date: str) -> std.Vec<HeatCell> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let end_d: std.time.Date = parse_date_or(end_date, now_local().date)
     let out: std.Vec<HeatCell> = std.Vec.new()
     let i: u64 = days
     while i > 0 {
         i -= 1
-        let d: std.time.Date = std.time.add_days(today, -(i.to_i64()))
+        let d: std.time.Date = std.time.add_days(end_d, -(i.to_i64()))
         let ds: str = std.time.format_date(d)
         let exp: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE user_id = ? AND type = 'expense' AND deleted_at IS NULL AND transaction_date >= ? AND transaction_date <= ?", [sql.int(user_id), sql.text(ds), sql.text(ds)])?
         let inc: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE user_id = ? AND type = 'income' AND deleted_at IS NULL AND transaction_date >= ? AND transaction_date <= ?", [sql.int(user_id), sql.text(ds), sql.text(ds)])?
         out.push(HeatCell { date: ds, expense: exp, income: inc })
     }
     out
+}
+
+/// تحليل تاريخ مع بديل آمن.
+pub fn parse_date_or(raw: str, fallback: std.time.Date) -> std.time.Date {
+    std.time.parse_date(raw) ?? fallback
 }
 
 /// هيكل درج Drilldown (DrilldownDrawer.jsx).

@@ -568,6 +568,8 @@ svg.chart text { font-family: "Share Tech Mono", monospace; }
 @media (max-width: 1150px) { .grid.g5 { grid-template-columns: repeat(3, 1fr); } }
 @media (max-width: 700px) { .grid.g5 { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 480px) { .grid.g5 { grid-template-columns: 1fr; } }
+.priv-eye-btn { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--b); color: var(--t4); background: transparent; cursor: pointer; flex-shrink: 0; margin-inline-start: 6px; vertical-align: middle; transition: all .15s; }
+.priv-eye-btn.on { border-color: rgba(0,230,118,.35); background: rgba(0,230,118,.05); color: var(--green); }
 .kpi-card {
   position: relative; background: var(--card); border: 1px solid var(--b);
   padding: 16px; overflow: hidden; transition: transform .15s, border-color .15s;

@@ -20,7 +20,7 @@ pub struct GoalRow {
 
 pub fn goals_of(user_id: i64) -> std.Vec<GoalRow> needs { sql.Db } fails { sql.Error } {
     sql.query_as<GoalRow>(
-        "SELECT id, uuid, name, target_amount_cents, saved_amount_cents, deadline, color_hex, completed_at, COALESCE(account_id, 0) AS account_id FROM financial_goals WHERE user_id = ? AND deleted_at IS NULL ORDER BY completed_at IS NULL DESC, id",
+        "SELECT id, uuid, name, target_amount_cents, saved_amount_cents, deadline, color_hex, completed_at, COALESCE(account_id, 0) AS account_id FROM financial_goals WHERE user_id = ? AND deleted_at IS NULL ORDER BY completed_at IS NOT NULL ASC, deadline IS NULL ASC, deadline ASC, completed_at DESC",
         [sql.int(user_id)],
     )?
 }
@@ -106,7 +106,7 @@ fn build_goals_page(rows: std.Vec<GoalRow>, accs: std.Vec<AccountRow>, csrf: str
     let target_txt: str = fmt_mad(total_target)
     let saved_txt: str = fmt_mad(total_saved)
     let pct_txt0: str = fmt_pct(overall_pct.to_f64())
-    s.push("<div class=\"statsbar\" style=\"grid-template-columns:repeat(5,1fr)\">\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--cyan)\"></i>أهداف نشطة</div><div class=\"cv mono\">$active</div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--green)\"></i>مكتملة</div><div class=\"cv mono\" style=\"color:var(--green)\">$done</div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--gold)\"></i>إجمالي المستهدف</div><div class=\"cv mono priv\">$target_txt <small>MAD</small></div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--cyan)\"></i>إجمالي المدخر</div><div class=\"cv mono priv\">$saved_txt <small>MAD</small></div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--amber)\"></i>التقدم الكلي</div><div class=\"cv mono\" style=\"color:var(--amber)\">$pct_txt0</div></div>\n</div>\n")
+    s.push("<div class=\"statsbar\" style=\"grid-template-columns:repeat(5,1fr)\">\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--cyan)\"></i>أهداف نشطة</div><div class=\"cv mono\">$active</div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--green)\"></i>مكتملة</div><div class=\"cv mono\">$done</div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--gold)\"></i>إجمالي المستهدف</div><div class=\"cv mono\">$target_txt <small>MAD</small></div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--cyan)\"></i>إجمالي المدخر</div><div class=\"cv mono\">$saved_txt <small>MAD</small></div></div>\n<div class=\"cell\"><div class=\"cl\"><i style=\"background:var(--amber)\"></i>التقدم الكلي</div><div class=\"cv mono\">$pct_txt0</div></div>\n</div>\n")
     if rows.len() == 0 {
         s.push("<div style=\"border:2px dashed color-mix(in srgb,var(--b) 50%,transparent);padding:56px 20px;text-align:center\"><div class=\"mono\" style=\"color:var(--t4);font-size:.75rem;letter-spacing:2px\">// لا توجد أهداف بعد — حدد هدفك الأول //</div><button class=\"btn btn-primary\" data-open=\"goalModal\" style=\"margin-top:16px\">$plus_ic أنشئ أول هدف</button></div>\n")
     } else {
@@ -143,9 +143,10 @@ fn build_goals_page(rows: std.Vec<GoalRow>, accs: std.Vec<AccountRow>, csrf: str
             }
             let days_left: i64 = match r.deadline {
                 .Some(dl) => days_until(dl)
-                .None => -1
+                .None => -999999
             }
-            let days_html: str = if days_left >= 0 { "$days_left يوم" } else { "بلا موعد" }
+            // daysLeft(): null → بلا موعد، وإلا N يوم (قد تكون سالبة عند التجاوز)
+            let days_html: str = if days_left == -999999 { "بلا موعد" } else { "$days_left يوم" }
             // بانرات الإيقاع/التجاوز/الإكمال
             let pace_html: str = ""
             if status == "behind" {
@@ -163,7 +164,9 @@ fn build_goals_page(rows: std.Vec<GoalRow>, accs: std.Vec<AccountRow>, csrf: str
             } else if status == "overdue" {
                 pace_html = "<div style=\"border:1px solid color-mix(in srgb,var(--red) 27%,transparent);color:var(--red);background:color-mix(in srgb,var(--red) 5%,transparent);font-size:.65rem;padding:6px 8px;margin-top:8px\">⚠ تجاوز الموعد النهائي — راجع الهدف أو مدّده</div>"
             } else if status == "completed" {
-                let comp_date: str = fmt_dmy(r.completed_at ?? "")
+                // Y-m-d كما في GoalService (format('Y-m-d'))
+                let comp_raw: str = r.completed_at ?? ""
+                let comp_date: str = if comp_raw.len() >= 10 { comp_raw[0..10].clone() } else { comp_raw.clone() }
                 pace_html = "<div style=\"border:1px solid color-mix(in srgb,var(--green) 27%,transparent);color:var(--green);background:color-mix(in srgb,var(--green) 5%,transparent);font-size:.65rem;padding:6px 8px;margin-top:8px\">✓ اكتمل في $comp_date</div>"
             }
             let edit_btn: str = "<button class=\"icon-btn\" data-open=\"goalEdit${r.id}\" title=\"تعديل\">$gear_ic</button>"
@@ -176,7 +179,7 @@ fn build_goals_page(rows: std.Vec<GoalRow>, accs: std.Vec<AccountRow>, csrf: str
             } else {
                 ""
             }
-            s.push("<div class=\"bud-card\">\n<i class=\"strip\" style=\"background:$color\"></i>\n<div class=\"bh\">\n<div class=\"bl\"><span class=\"cat-dot\" style=\"background:$color\"></span><strong>${esc(r.name)}</strong></div>\n<div style=\"display:flex;gap:6px;flex-shrink:0\">$contribute_btn$edit_btn<form method=\"POST\" action=\"/goals/${r.uuid}/delete\" data-confirm=\"حذف الهدف؟\" data-cmsg=\"هل تريد حذف الهدف:\" data-csubject=\"${esc(r.name)}\" data-cscolor=\"$color\" data-csub2=\"ادخرت فيه $saved_txt من أصل $target_txt MAD\" data-cwarn=\"⚠️ هذا الإجراء لا يمكن التراجع عنه.\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"icon-btn del\" type=\"submit\" title=\"حذف\">$del_ic</button></form></div>\n</div>\n<div class=\"pbar bud-bar\" style=\"background:color-mix(in srgb,$status_color 8%,transparent)\"><i style=\"width:$pct_txt;background:linear-gradient(90deg,$color,$status_color)\"></i></div>\n<div class=\"bv\">\n<span class=\"mono\" style=\"font-weight:700\">$saved_txt <small style=\"color:var(--t4)\">/ $target_txt</small></span>\n<span class=\"mono\" style=\"font-weight:700;border:1px solid color-mix(in srgb,$status_color 33%,transparent);color:$status_color;background:color-mix(in srgb,$status_color 5%,transparent);padding:1px 8px\">$pct_txt — $status_lbl</span>\n</div>\n<div class=\"mono\" style=\"display:flex;justify-content:space-between;font-size:.6rem;color:var(--t3)\">\n<span>متبقي: <span class=\"priv\">$remaining_txt</span></span>\n<span>$days_html</span>\n</div>\n$pace_html\n</div>\n$modal\n$c_modal\n")
+            s.push("<div class=\"bud-card\">\n<i class=\"strip\" style=\"background:$color\"></i>\n<div class=\"bh\">\n<div class=\"bl\"><span class=\"cat-dot\" style=\"background:$color\"></span><strong>${esc(r.name)}</strong></div>\n<div style=\"display:flex;gap:6px;flex-shrink:0\">$contribute_btn$edit_btn<form method=\"POST\" action=\"/goals/${r.uuid}/delete\" data-confirm=\"حذف الهدف؟\" data-cmsg=\"هل تريد حذف الهدف:\" data-csubject=\"${esc(r.name)}\" data-cscolor=\"$color\" data-csub2=\"ادخرت فيه $saved_txt من أصل $target_txt MAD\" data-cwarn=\"⚠️ هذا الإجراء لا يمكن التراجع عنه.\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"icon-btn del\" type=\"submit\" title=\"حذف\">$del_ic</button></form></div>\n</div>\n<div class=\"pbar bud-bar\" style=\"background:color-mix(in srgb,$status_color 8%,transparent)\"><i style=\"width:$pct_txt;background:linear-gradient(90deg,$color,$status_color)\"></i></div>\n<div class=\"bv\">\n<span class=\"mono\" style=\"font-weight:700\">$saved_txt <small style=\"color:var(--t4)\">/ $target_txt</small></span>\n<span class=\"mono\" style=\"font-weight:700;border:1px solid color-mix(in srgb,$status_color 33%,transparent);color:$status_color;background:color-mix(in srgb,$status_color 5%,transparent);padding:1px 8px\" dir=\"ltr\">$pct_txt</span>\n</div>\n<div class=\"mono\" style=\"display:flex;justify-content:space-between;font-size:.6rem;color:var(--t3)\">\n<span>متبقي: $remaining_txt</span>\n<span>$days_html</span>\n</div>\n$pace_html\n</div>\n$modal\n$c_modal\n")
         }
         s.push("</div>")
     }

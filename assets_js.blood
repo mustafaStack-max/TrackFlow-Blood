@@ -30,6 +30,10 @@ pub const APP_JS: str = r###"(function () {
       b.style.color = hidden === "1" ? "var(--gold)" : "";
       b.title = hidden === "1" ? "إظهار المبالغ" : "إخفاء المبالغ";
     });
+    $$(".priv-eye-btn").forEach(function (b) {
+      b.classList.toggle("on", hidden !== "1");
+      b.title = hidden !== "1" ? "إخفاء المبلغ" : "إظهار المبلغ";
+    });
   }
   window.tfTogglePrivacy = function () {
     var cur = localStorage.getItem("tf:privacy:hideAmounts") === "1";

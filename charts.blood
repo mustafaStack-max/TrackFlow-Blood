@@ -196,7 +196,7 @@ pub fn ranked_bars_html(items: std.Vec<BarItem>) -> str {
         let it: BarItem = items.get(i) ?? BarItem { id: 0, label: "", cents: 0, color: "", count: 0 }
         let bar_pct: f64 = if max_v > 0 { it.cents.to_f64() * 100.0 / max_v.to_f64() } else { 0.0 }
         let pct: f64 = if total > 0 { it.cents.to_f64() * 100.0 / total.to_f64() } else { 0.0 }
-        let rank: str = if i == 0 { "01" } else if i == 1 { "02" } else if i == 2 { "03" } else { p2(i.to_u32()) }
+        let rank: str = if i == 0 { "01" } else if i == 1 { "02" } else if i == 2 { "03" } else { p2((i + 1).to_u32()) }
         let rank_color: str = if i == 0 { "var(--gold)" } else if i == 1 { "#c0c0c0" } else if i == 2 { "#cd7f32" } else { "var(--t4)" }
         let amount: str = fmt_mad(it.cents)
         let pct_txt: str = fmt_pct(pct)
@@ -314,7 +314,12 @@ pub fn heatmap_html(cells: std.Vec<HeatCell>, period_label: str, today_iso: str)
                     let mnum: u32 = (std.num.parse_u64(mon) ?? 1).to_u32()
                     let ytxt: str = c.date[0..4].clone()
                     let mtxt: str = ar_month_short(mnum)
-                    label = "$mtxt $ytxt"
+                    // السنة مع أول شهر في النطاق ومع يناير — مثل monthLabels في الأصل
+                    if prev_month.len() == 0 || mnum == 1 {
+                        label = "$mtxt $ytxt"
+                    } else {
+                        label = mtxt.clone()
+                    }
                     prev_month = mon
                 }
                 break
@@ -355,7 +360,8 @@ pub fn heatmap_html(cells: std.Vec<HeatCell>, period_label: str, today_iso: str)
         let inc_tip: str = fmt_mad(c.income)
         let exp_tip: str = fmt_mad(c.expense)
         let d: str = esc(c.date)
-        out.push("<span class=\"hm-cell\" style=\"grid-column:$col;grid-row:$rowi;background:$bg\" data-tip=\"$d<br>+ $inc_tip MAD<br>- $exp_tip MAD\" onclick=\"tfDrill('day','$d')\"></span>")
+        let tip_date: str = if c.date == today_iso { "اليوم — $d" } else { d.clone() }
+        out.push("<span class=\"hm-cell\" style=\"grid-column:$col;grid-row:$rowi;background:$bg\" data-tip=\"$tip_date<br>+$inc_tip<br>-$exp_tip\" onclick=\"tfDrill('day','$d')\"></span>")
     }
     out.push("</div></div></div></div>")
     // التذييل
