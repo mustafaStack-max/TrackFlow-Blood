@@ -457,6 +457,56 @@ pub const APP_JS: str = r###"(function () {
     if (bW) { bW.classList.toggle("on", view === "wealth"); bW.classList.toggle("gold", view !== "wealth"); }
     if (title) { title.textContent = view === "trends" ? "التدفقات والاتجاهات" : "تطور الثروة"; }
   };
+  /* ── نموذج الالتزام المتكرر: النوع/الدورية/الوضع/المكافئ الشهري ── */
+  window.tfRuleType = function (btn, v) {
+    var f = btn.closest("form");
+    if (!f) { return; }
+    f.querySelectorAll(".rule-type-btn").forEach(function (b) {
+      var on = b.getAttribute("data-rt") === v;
+      b.style.borderColor = on ? "var(--green)" : "var(--b)";
+      b.style.color = on ? "var(--green)" : "var(--t3)";
+      b.style.background = on ? "var(--trace)" : "var(--card2)";
+    });
+    var h = f.querySelector('#ruleType') || f.querySelector('input[name="type"]');
+    if (h) { h.value = v; }
+    tfRuleMonthly();
+  };
+  window.tfRuleFreq = function (btn, v) {
+    var f = btn.closest("form");
+    if (!f) { return; }
+    f.querySelectorAll(".freq-btn").forEach(function (b) {
+      var on = b.getAttribute("data-rf") === v;
+      b.style.borderColor = on ? "var(--green)" : "var(--b)";
+      b.style.color = on ? "var(--void)" : "var(--t3)";
+      b.style.background = on ? "var(--green)" : "var(--card2)";
+    });
+    var h = f.querySelector("#ruleFreq");
+    if (h) { h.value = v; }
+    tfRuleMonthly();
+  };
+  window.tfRuleMode = function (btn, v) {
+    var f = btn.closest("form");
+    if (!f) { return; }
+    f.querySelectorAll(".rule-mode-btn").forEach(function (b) {
+      var on = b.getAttribute("data-rm") === v;
+      b.style.borderColor = on ? "var(--green)" : "var(--b)";
+      b.style.background = on ? "var(--trace)" : "var(--card2)";
+    });
+    var h = f.querySelector("#ruleMode");
+    if (h) { h.value = v; }
+  };
+  window.tfRuleMonthly = function () {
+    var amtEl = document.getElementById("ruleAmount");
+    var freqEl = document.getElementById("ruleFreq");
+    var hint = document.getElementById("ruleMonthlyHint");
+    if (!hint || !amtEl) { return; }
+    var n = parseFloat(amtEl.value.replace(",", "."));
+    if (!n || n <= 0) { hint.textContent = ""; return; }
+    var f = freqEl ? freqEl.value : "monthly";
+    var m = f === "weekly" ? n * 52 / 12 : f === "yearly" ? n / 12 : n;
+    hint.textContent = "≈ " + m.toLocaleString("ar-MA", { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + " MAD شهريًا (تقديري — الرسمي في مؤشرات الصفحة)";
+  };
+  setTimeout(function () { $$(".rule-type-btn, .freq-btn").forEach(tfRuleMonthly); }, 0);
   /* ── مخطط التدفق المتقدم: خيارات وسلاسل وتصدير ونطاق مخصص ── */
   window.tfDrillRange = function (from, to, gran) {
     var wrap = $("#drillDrawer");

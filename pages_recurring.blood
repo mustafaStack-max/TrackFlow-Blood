@@ -64,13 +64,15 @@ pub fn page_recurring(q: str, ctx: Ctx, csrf: str) -> http.Response needs { sql.
     let cats: std.Vec<CategoryRow> = categories_of(user.id)?
     let accs: std.Vec<AccountRow> = accounts_of(user.id)?
     let stats: NavStats = nav_stats(user.id)?
+    let tab: str = q_param(q, "tab")
+    let tab_out: str = if tab == "inactive" { "inactive".clone() } else { "active".clone() }
     let (flash, flash_type): (str, str) = flash_of(ctx)
-    let content: str = build_recurring_page(rules, inbox, cats, accs, user.id, csrf)?
+    let content: str = build_recurring_page(rules, inbox, cats, accs, user.id, tab_out, csrf)?
     let page: str = app_shell("/recurring", "الالتزامات المتكررة", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)?
     html_response(200, page)
 }
 
-fn build_recurring_page(rules: std.Vec<RuleRow>, inbox: std.Vec<OccurrenceRow>, cats: std.Vec<CategoryRow>, accs: std.Vec<AccountRow>, user_id: i64, csrf: str) -> str needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+fn build_recurring_page(rules: std.Vec<RuleRow>, inbox: std.Vec<OccurrenceRow>, cats: std.Vec<CategoryRow>, accs: std.Vec<AccountRow>, user_id: i64, tab: str, csrf: str) -> str needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
     let plus_ic: str = icon("plus")
     let s: str = "<div class=\"page-head\"><div><div class=\"page-title\">الالتزامات المتكررة</div><div class=\"page-sub\">كراء المنزل، الاشتراكات، الأقساط — ثبّتها مرة وسجّلْها وحدها كل مرة</div></div><button class=\"btn btn-primary\" data-open=\"ruleModal\">$plus_ic التزام جديد</button></div>"
     let monthly_exp: i64 = 0
@@ -149,54 +151,71 @@ fn build_recurring_page(rules: std.Vec<RuleRow>, inbox: std.Vec<OccurrenceRow>, 
         }
         s.push("</div>\n<div style=\"color:var(--t4);font-size:.62rem;margin-top:12px\">«سجّل المعاملة» ينشئ معاملة بتاريخ الاستحقاق الأصلي ويغير الرصيد الآن. «تجاوز» لا يمس الرصيد إطلاقًا.</div>\n</div>\n")
     }
-    // القواعد
-    if rules.len() == 0 {
-        let emp: str = empty_state("", "لا توجد التزامات مثبتة — كراء المنزل أول مثال")
-        s.push("<div class=\"card\">$emp</div>")
-    } else {
-        let repeat_ic: str = icon("repeat")
-        s.push("<div class=\"card\" style=\"padding:0\"><div style=\"overflow-x:auto\"><table class=\"tbl\"><thead><tr><th>الاسم</th><th>التصنيف</th><th>الحساب</th><th>النوع</th><th>التكرار</th><th>المبلغ</th><th>الاستحقاق</th><th>الحالة</th><th></th></tr></thead><tbody>\n")
-        for i in 0..rules.len() {
-            let r: RuleRow = rules.get(i) ?? RuleRow {
-                id: 0, uuid: "", name: "", type: "expense", amount_cents: 0, frequency: "monthly", start_date: "", end_date: .None, is_active: 1, auto_generate: 1, next_due_at: "", suspended_reason: .None, category_id: 0, category_name: "", account_id: 0, account_name: "",
-            }
-            let amount_txt: str = fmt_mad(r.amount_cents)
-            let freq_lbl: str = if r.frequency == "weekly" { "أسبوعي" } else if r.frequency == "yearly" { "سنوي" } else { "شهري" }
-            let rule_nm: str = esc(r.name)
-            let cat_nm: str = esc(r.category_name)
-            let acc_nm: str = esc(r.account_name)
-            let due_dt: str = r.next_due_at.clone()
-            let auto_lbl: str = if r.auto_generate == 1 { "<span class=\"pill cyan\">تلقائي</span>" } else { "<span class=\"pill gold\">اسألني</span>" }
-            let status_pill: str = if r.is_active == 1 { "<span class=\"pill green\">نشط</span>" } else { "<span class=\"pill red\">موقوف</span>" }
-            let type_pill: str = if r.type == "income" { "<span class=\"pill green\">دخل</span>" } else { "<span class=\"pill red\">مصروف</span>" }
-            let suspend_note: str = match r.suspended_reason {
-                .Some(reason) => "<div class=\"kpi-lbl\">$reason</div>"
-                .None => ""
-            }
-            let toggle_lbl: str = if r.is_active == 1 { "إيقاف" } else { "تشغيل" }
-            let gear_ic: str = icon("gear")
-            let del_ic: str = "<svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M4 5h12M8 5V3.5h4V5M6 5l.7 11h6.6L14 5M8.5 8v5M11.5 8v5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
-            let rid: str = "${r.id}"
-            let rule_uuid: str = r.uuid
-            let edit_modal_html: str = rule_form_modal("ruleEdit$rid", "تعديل الالتزام", "/recurring/$rule_uuid/update", .Some(r.clone()), cats, accs, csrf)
-            s.push("<tr><td>$rule_nm $suspend_note</td><td>$cat_nm</td><td>$acc_nm</td><td>$type_pill</td><td class=\"mono\">$freq_lbl</td><td class=\"amount priv\">$amount_txt</td><td class=\"mono\">$due_dt</td><td>$status_pill $auto_lbl</td><td style=\"white-space:nowrap\"><div style=\"display:flex;gap:6px\"><form method=\"POST\" action=\"/recurring/${r.uuid}/toggle\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-sm\" type=\"submit\">$toggle_lbl</button></form><button class=\"icon-btn\" data-open=\"ruleEdit$rid\" title=\"تعديل\">$gear_ic</button><form method=\"POST\" action=\"/recurring/${r.uuid}/delete\" data-confirm=\"حذف الالتزام؟\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"icon-btn del\" type=\"submit\" title=\"حذف\">$del_ic</button></form></div></td></tr>\n$edit_modal_html\n")
+    // ═══ القواعد: تبويبات + شبكة بطاقات (Recurring.jsx) ═══
+    let active_n2: i64 = 0
+    let inactive_n2: i64 = 0
+    let yearly_exp: i64 = 0
+    for i in 0..rules.len() {
+        let r: RuleRow = rules.get(i) ?? RuleRow {
+            id: 0, uuid: "", name: "", type: "expense", amount_cents: 0, frequency: "monthly", start_date: "", end_date: .None, is_active: 1, auto_generate: 1, next_due_at: "", suspended_reason: .None, category_id: 0, category_name: "", account_id: 0, account_name: "",
         }
-        s.push("</tbody></table></div></div>\n")
-        let _ = repeat_ic
+        if recurring_is_active_tab(r) {
+            active_n2 += 1
+            if r.type == "expense" {
+                yearly_exp += yearly_equivalent(r.amount_cents, r.frequency)
+            }
+        } else {
+            inactive_n2 += 1
+        }
     }
-    // الاقتراحات
+    let yearly_txt: str = fmt_mad(yearly_exp)
+    let tab_active_cls: str = if tab == "active" { "color:var(--t1);background:var(--card2)" } else { "color:var(--t3);background:transparent" }
+    let tab_inactive_cls: str = if tab == "inactive" { "color:var(--t1);background:var(--card2)" } else { "color:var(--t3);background:transparent" }
+    s.push("<div style=\"display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px\">\n<div style=\"display:flex;align-items:center;border:1px solid var(--b)\">\n<a href=\"/recurring?tab=active\" class=\"ar rec-tab\" style=\"$tab_active_cls\">نشطة ($active_n2)</a>\n<a href=\"/recurring?tab=inactive\" class=\"ar rec-tab\" style=\"$tab_inactive_cls\">موقوفة/منتهية ($inactive_n2)</a>\n</div>\n<span class=\"mono\" style=\"font-size:.58rem;color:var(--t4)\">السنوي: $yearly_txt MAD التزامات</span>\n</div>\n")
+    // بطاقات القواعد
+    let shown_n: i64 = 0
+    s.push("<div class=\"grid g3\">\n")
+    for i in 0..rules.len() {
+        let r: RuleRow = rules.get(i) ?? RuleRow {
+            id: 0, uuid: "", name: "", type: "expense", amount_cents: 0, frequency: "monthly", start_date: "", end_date: .None, is_active: 1, auto_generate: 1, next_due_at: "", suspended_reason: .None, category_id: 0, category_name: "", account_id: 0, account_name: "",
+        }
+        if (tab == "inactive") == recurring_is_active_tab(r) {
+            continue
+        }
+        shown_n += 1
+        let card: str = rule_card_html(r, inbox, today, cats, accs, csrf)?
+        s.push(card)
+        s.push("\n")
+    }
+    // بطاقة إضافة
+    if tab == "active" {
+        s.push("<button type=\"button\" class=\"acc-add-card\" onclick=\"tfOpen('ruleModal')\" style=\"min-height:170px\">\n<span style=\"color:var(--green);opacity:.6\">$plus_ic</span>\n<span class=\"ar\" style=\"font-weight:700;color:var(--green);font-size:.85rem\">التزام جديد</span>\n<span class=\"mono\" style=\"font-size:.55rem;letter-spacing:1px;color:var(--t4)\">RECURRING</span>\n</button>\n")
+    }
+    s.push("</div>\n")
+    if shown_n == 0 {
+        if tab == "active" {
+            s.push("<div style=\"border:2px dashed var(--b);padding:56px 20px;text-align:center;margin-bottom:16px\">\n<div class=\"mono empty-line\">// لا توجد التزامات مثبتة — كراء المنزل أول مثال //</div>\n<div class=\"ar\" style=\"font-size:.75rem;color:var(--t4);margin-top:8px\">ابدأ بتثبيت بند يتكرر كل شهر — يسجَّل وحده أو بقرارك عند الاستحقاق.</div>\n<button class=\"btn btn-primary\" data-open=\"ruleModal\" style=\"margin-top:14px\">$plus_ic ثبت أول التزام</button>\n</div>\n")
+        } else {
+            s.push("<div style=\"border:2px dashed var(--b);padding:56px 20px;text-align:center;margin-bottom:16px\"><div class=\"mono empty-line\">// لا توجد التزامات موقوفة أو منتهية //</div></div>\n")
+        }
+    }
+    // تذكير التشغيل (D7)
+    s.push("<div class=\"ar\" style=\"font-size:.62rem;border:1px solid var(--b);color:var(--t4);background:var(--card);padding:12px;margin-bottom:16px\">المعالجة اليومية تعمل عبر الجدولة (07:00 بتوقيت المغرب على جهازك عبر schedule:work).<br>الاستحقاقات الأقدم من أسبوعين تظهر هنا في «تحتاج إجراءك» ولا تُسجَّل تلقائيًا إلا بقرارك.</div>\n")
+    // ★ مقترحات للتثبيت (§12)
     let suggestions: std.Vec<Suggestion> = detect_suggestions(user_id)?
     if suggestions.len() > 0 {
-        let trend_ic: str = icon("trend")
-        s.push("<div class=\"card\" style=\"margin-top:18px;border-color:var(--dim)\">\n<div class=\"card-h\"><div class=\"card-t\">$trend_ic التزامات مكتشفة من سلوكك (${suggestions.len()})</div></div>\n")
+        let n_sug: str = "${suggestions.len()}"
+        s.push("<div style=\"background:var(--card);border:1px solid var(--b);padding:20px;margin-top:18px\">\n<div style=\"display:flex;align-items:center;justify-content:space-between;margin-bottom:16px\">\n<h2 class=\"ar\" style=\"font-size:.95rem;font-weight:700;color:var(--t1)\">مقترحات للتثبيت</h2>\n<span class=\"mono\" style=\"font-size:.55rem;letter-spacing:1px;border:1px solid var(--b);color:var(--t3);background:var(--card2);padding:2px 8px\">DETECTED</span>\n</div>\n<div style=\"display:grid;grid-template-columns:1fr;gap:8px\">\n")
         for i in 0..suggestions.len() {
             let sug: Suggestion = suggestions.get(i) ?? Suggestion { name: "", avg_cents: 0, count: 0 }
             let avg_txt: str = fmt_mad(sug.avg_cents)
-            s.push("<div style=\"display:flex;gap:12px;align-items:center;padding:10px;border-bottom:1px solid var(--b)\">\n<div style=\"flex:1\"><strong>${esc(sug.name)}</strong><div class=\"kpi-lbl\">${sug.count} عملية متشابهة بمتوسط <span class=\"priv\">$avg_txt</span></div></div>\n<button class=\"btn btn-sm btn-primary\" data-open=\"sugModal${i}\">إنشاء التزام</button>\n</div>\n")
+            let sug_nm: str = esc(sug.name)
+            let cnt: str = "${sug.count}"
+            s.push("<div style=\"display:flex;align-items:center;justify-content:space-between;gap:12px;border:1px solid var(--b);background:var(--card2);padding:12px\">\n<div style=\"min-width:0\">\n<div class=\"ar\" style=\"font-size:.82rem;font-weight:700;color:var(--t1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap\">$sug_nm</div>\n<div class=\"mono\" style=\"font-size:.6rem;color:var(--t3);margin-top:2px\">$avg_txt MAD / شهري · $cnt عملية متشابهة</div>\n</div>\n<button type=\"button\" class=\"btn btn-sm\" data-open=\"sugModal${i}\" style=\"border-color:rgba(0,230,118,.53);color:var(--green);background:var(--trace)\">ثبّته</button>\n</div>\n")
             let modal: str = suggestion_modal(i, sug, cats, accs, csrf)?
             s.push(modal)
         }
-        s.push("</div>\n")
+        s.push("</div>\n<div class=\"ar\" style=\"font-size:.62rem;color:var(--t4);margin-top:12px\">اكتشفناها من معاملاتك المتكررة — التثبيت يفتح نافذة معبأة ولا ينشئ شيئًا قبل تأكيدك كل الحقول.</div>\n</div>\n")
     }
     let create_modal: str = rule_form_modal("ruleModal", "التزام متكرر جديد", "/recurring", .None, cats, accs, csrf)
     s.push(create_modal)
@@ -462,7 +481,7 @@ fn suggestion_modal(idx: u64, sug: Suggestion, cats: std.Vec<CategoryRow>, accs:
     let avg_txt: str = fmt_mad(sug.avg_cents)
     let cats_html: str = cat_select_opts(cats, .None)
     let accs_html: str = acc_select_opts(accs, .None)
-    "<div class=\"overlay\" id=\"sugModal\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>التزام من «${esc(sug.name)}»</h3><button class=\"x-btn\" onclick=\"tfClose('sugModal$idx')\">✕</button></div>\n<form method=\"POST\" action=\"/recurring\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<div class=\"form-grid\">\n<div class=\"field\"><label>// الاسم</label><input name=\"name\" value=\"${esc(sug.name)}\"></div>\n<div class=\"field\"><label>// المبلغ (المتوسط)</label><input name=\"amount\" value=\"$avg_txt\" inputmode=\"decimal\" required></div>\n<div class=\"field\"><label>// النوع</label><select name=\"type\"><option value=\"expense\">مصروف</option><option value=\"income\">دخل</option></select></div>\n<div class=\"field\"><label>// التكرار</label><select name=\"frequency\"><option value=\"monthly\" selected>شهري</option><option value=\"weekly\">أسبوعي</option><option value=\"yearly\">سنوي</option></select></div>\n<div class=\"field\"><label>// التصنيف</label><select name=\"category_id\">$cats_html</select></div>\n<div class=\"field\"><label>// الحساب</label><select name=\"account_id\">$accs_html</select></div>\n</div>\n<label style=\"display:flex;gap:9px;align-items:center;font-size:.9rem;color:var(--t2)\"><input type=\"checkbox\" name=\"auto_generate\" checked style=\"width:18px;height:18px\"> إنشاء المعاملات تلقائياً</label>\n<button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">إنشاء</button>\n</form></div></div>"
+    "<div class=\"overlay\" id=\"sugModal$idx\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>التزام من «${esc(sug.name)}»</h3><button class=\"x-btn\" onclick=\"tfClose('sugModal$idx')\">✕</button></div>\n<form method=\"POST\" action=\"/recurring\">\n<input type=\"hidden\" name=\"_token\" value=\"$csrf\">\n<div class=\"form-grid\">\n<div class=\"field\"><label>// الاسم</label><input name=\"name\" value=\"${esc(sug.name)}\"></div>\n<div class=\"field\"><label>// المبلغ (المتوسط)</label><input name=\"amount\" value=\"$avg_txt\" inputmode=\"decimal\" required></div>\n<div class=\"field\"><label>// النوع</label><select name=\"type\"><option value=\"expense\">مصروف</option><option value=\"income\">دخل</option></select></div>\n<div class=\"field\"><label>// التكرار</label><select name=\"frequency\"><option value=\"monthly\" selected>شهري</option><option value=\"weekly\">أسبوعي</option><option value=\"yearly\">سنوي</option></select></div>\n<div class=\"field\"><label>// التصنيف</label><select name=\"category_id\">$cats_html</select></div>\n<div class=\"field\"><label>// الحساب</label><select name=\"account_id\">$accs_html</select></div>\n</div>\n<label style=\"display:flex;gap:9px;align-items:center;font-size:.9rem;color:var(--t2)\"><input type=\"checkbox\" name=\"auto_generate\" checked style=\"width:18px;height:18px\"> إنشاء المعاملات تلقائياً</label>\n<button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">إنشاء الالتزام</button>\n</form></div></div>"
 }
 
 fn cat_select_opts(cats: std.Vec<CategoryRow>, selected: Option<i64>) -> str {
@@ -496,9 +515,32 @@ fn acc_select_opts(accs: std.Vec<AccountRow>, selected: Option<i64>) -> str {
 }
 
 fn rule_fields(r: Option<RuleRow>, cats: std.Vec<CategoryRow>, accs: std.Vec<AccountRow>) -> str {
-    let (name, amount, start, freq, rtype): (str, str, str, str, str) = match r {
-        .Some(x) => (esc(x.name), fmt_mad(x.amount_cents), x.start_date.clone(), x.frequency.clone(), x.type.clone())
-        .None => ("", "", "", "monthly", "expense")
+    let name: str = match r {
+        .Some(x) => esc(x.name),
+        .None => "".clone()
+    }
+    let amount: str = match r {
+        .Some(x) => fmt_mad(x.amount_cents),
+        .None => "".clone()
+    }
+    let start: str = match r {
+        .Some(x) => x.start_date.clone(),
+        .None => "".clone()
+    }
+    let freq: str = match r {
+        .Some(x) => x.frequency.clone(),
+        .None => "monthly".clone()
+    }
+    let rtype: str = match r {
+        .Some(x) => x.type.clone(),
+        .None => "expense".clone()
+    }
+    let end_date_val: str = match r {
+        .Some(x) => match x.end_date {
+            .Some(e) => e.clone(),
+            .None => "".clone()
+        },
+        .None => "".clone()
     }
     let cats_html: str = match r {
         .Some(x) => cat_select_opts(cats, .Some(x.category_id))
@@ -508,21 +550,73 @@ fn rule_fields(r: Option<RuleRow>, cats: std.Vec<CategoryRow>, accs: std.Vec<Acc
         .Some(x) => acc_select_opts(accs, .Some(x.account_id))
         .None => acc_select_opts(accs, .None)
     }
-    let exp_sel: str = if rtype == "expense" { " selected" } else { "" }
-    let inc_sel: str = if rtype == "income" { " selected" } else { "" }
-    let mon_sel: str = if freq == "monthly" { " selected" } else { "" }
-    let wk_sel: str = if freq == "weekly" { " selected" } else { "" }
-    let yr_sel: str = if freq == "yearly" { " selected" } else { "" }
-    let auto_check: str = match r {
-        .Some(x) => if x.auto_generate == 1 { " checked" } else { "" }
-        .None => " checked"
-    }
-    "<div class=\"form-grid\">\n<div class=\"field\"><label>// الاسم</label><input name=\"name\" value=\"$name\" placeholder=\"مثال: الإنترنت الشهري\" required></div>\n<div class=\"field\"><label>// المبلغ</label><input name=\"amount\" value=\"$amount\" placeholder=\"0.00\" inputmode=\"decimal\" required></div>\n<div class=\"field\"><label>// النوع</label><select name=\"type\"><option value=\"expense\"$exp_sel>مصروف</option><option value=\"income\"$inc_sel>دخل</option></select></div>\n<div class=\"field\"><label>// التكرار</label><select name=\"frequency\"><option value=\"monthly\"$mon_sel>شهري</option><option value=\"weekly\"$wk_sel>أسبوعي</option><option value=\"yearly\"$yr_sel>سنوي</option></select></div>\n<div class=\"field\"><label>// التصنيف</label><select name=\"category_id\" required>$cats_html</select></div>\n<div class=\"field\"><label>// الحساب</label><select name=\"account_id\" required>$accs_html</select></div>\n<div class=\"field\"><label>// تاريخ البداية</label><input type=\"date\" name=\"start_date\" value=\"$start\" required></div>\n<div class=\"field\"><label>// تاريخ النهاية (اختياري)</label><input type=\"date\" name=\"end_date\"></div>\n</div>\n<label style=\"display:flex;gap:9px;align-items:center;font-size:.9rem;color:var(--t2)\"><input type=\"checkbox\" name=\"auto_generate\"$auto_check style=\"width:18px;height:18px\"> إنشاء المعاملات تلقائياً (بدونها: اسألني عند كل استحقاق)</label>"
+    let exp_on: str = if rtype == "expense" { ";border-color:var(--green);color:var(--green);background:var(--trace)" } else { ";color:var(--t3);background:var(--card2)" }
+    let inc_on: str = if rtype == "income" { ";border-color:var(--green);color:var(--green);background:var(--trace)" } else { ";color:var(--t3);background:var(--card2)" }
+    let mon_on: str = if freq == "monthly" { ";border-color:var(--green);color:var(--void);background:var(--green)" } else { ";color:var(--t3);background:var(--card2)" }
+    let wk_on: str = if freq == "weekly" { ";border-color:var(--green);color:var(--void);background:var(--green)" } else { ";color:var(--t3);background:var(--card2)" }
+    let yr_on: str = if freq == "yearly" { ";border-color:var(--green);color:var(--void);background:var(--green)" } else { ";color:var(--t3);background:var(--card2)" }
+    let auto_on: str = "var(--green)"
+    let amount_color: str = if rtype == "income" { "var(--cyan)" } else { "var(--red)" }
+    let end_note: str = if end_date_val.len() > 0 { "<div class=\"mono\" style=\"font-size:.58rem;color:var(--t3)\">تاريخ الانتهاء شامل — يوم الاستحقاق الأخير يُسجَّل قبل التوقف.</div>" } else { "" }
+    "<div style=\"display:flex;flex-direction:column;gap:14px\">\n<div class=\"field\" style=\"margin:0\"><label>// اسم الالتزام</label><input name=\"name\" value=\"$name\" placeholder=\"مثال: كراء المنزل الشهري\" required></div>\n<div class=\"field\" style=\"margin:0\"><label>// النوع</label>\n<div style=\"display:grid;grid-template-columns:1fr 1fr;gap:6px\">\n<button type=\"button\" class=\"ar rule-type-btn\" data-rt=\"expense\" onclick=\"tfRuleType(this,'expense')\" style=\"border:1px solid var(--b)$exp_on;padding:10px;text-align:start;font-size:.78rem;font-weight:700\">↓ مصروف</button>\n<button type=\"button\" class=\"ar rule-type-btn\" data-rt=\"income\" onclick=\"tfRuleType(this,'income')\" style=\"border:1px solid var(--b)$inc_on;padding:10px;text-align:start;font-size:.78rem;font-weight:700\">↑ دخل</button>\n</div>\n<input type=\"hidden\" name=\"type\" id=\"ruleType\" value=\"$rtype\">\n</div>\n<div style=\"display:grid;grid-template-columns:1fr 1fr;gap:14px\">\n<div class=\"field\" style=\"margin:0\"><label>// المبلغ (MAD)</label><input name=\"amount\" id=\"ruleAmount\" value=\"$amount\" placeholder=\"0.00\" inputmode=\"decimal\" required style=\"font-size:1.05rem;color:$amount_color\" oninput=\"tfRuleMonthly()\"></div>\n<div class=\"field\" style=\"margin:0\"><label>// الدورية</label>\n<div style=\"display:grid;grid-template-columns:repeat(3,1fr);gap:6px\">\n<button type=\"button\" class=\"ar freq-btn\" data-rf=\"weekly\" onclick=\"tfRuleFreq(this,'weekly')\" style=\"border:1px solid var(--b)$wk_on;padding:8px;font-size:.68rem;font-weight:600\">أسبوعي</button>\n<button type=\"button\" class=\"ar freq-btn\" data-rf=\"monthly\" onclick=\"tfRuleFreq(this,'monthly')\" style=\"border:1px solid var(--b)$mon_on;padding:8px;font-size:.68rem;font-weight:600\">شهري</button>\n<button type=\"button\" class=\"ar freq-btn\" data-rf=\"yearly\" onclick=\"tfRuleFreq(this,'yearly')\" style=\"border:1px solid var(--b)$yr_on;padding:8px;font-size:.68rem;font-weight:600\">سنوي</button>\n</div>\n<input type=\"hidden\" name=\"frequency\" id=\"ruleFreq\" value=\"$freq\">\n</div>\n</div>\n<div class=\"mono\" id=\"ruleMonthlyHint\" style=\"font-size:.6rem;color:var(--t4)\"></div>\n<div class=\"field\" style=\"margin:0\"><label>// الحساب المرتبط</label><select name=\"account_id\" required><option value=\"\">— اختر حسابًا —</option>$accs_html</select></div>\n<div class=\"field\" style=\"margin:0\"><label>// الفئة</label><select name=\"category_id\" required><option value=\"\">اختر فئة الالتزام...</option>$cats_html</select></div>\n<div style=\"display:grid;grid-template-columns:1fr 1fr;gap:14px\">\n<div class=\"field\" style=\"margin:0\"><label>// أول استحقاق</label><input type=\"date\" name=\"start_date\" value=\"$start\" required></div>\n<div class=\"field\" style=\"margin:0\"><label>// ينتهي في (اختياري)</label><input type=\"date\" name=\"end_date\" value=\"$end_date_val\"></div>\n</div>\n$end_note\n<div style=\"display:grid;grid-template-columns:1fr 1fr;gap:6px\">\n<button type=\"button\" class=\"rule-mode-btn\" data-rm=\"1\" onclick=\"tfRuleMode(this,'1')\" style=\"border:1px solid var(--green);background:var(--trace);padding:10px;text-align:start\"><div class=\"ar\" style=\"font-size:.8rem;font-weight:700;color:var(--green)\" id=\"rmLbl1\">سجّلها تلقائيًا</div><div class=\"ar\" style=\"font-size:.62rem;color:var(--t4);margin-top:4px;line-height:1.6\">تُنشأ المعاملة يوم الاستحقاق ويُخصم المبلغ من الرصيد</div></button>\n<button type=\"button\" class=\"rule-mode-btn\" data-rm=\"0\" onclick=\"tfRuleMode(this,'0')\" style=\"border:1px solid var(--b);background:var(--card2);padding:10px;text-align:start\"><div class=\"ar\" style=\"font-size:.8rem;font-weight:700;color:var(--t2)\" id=\"rmLbl0\">اسألني عند الاستحقاق</div><div class=\"ar\" style=\"font-size:.62rem;color:var(--t4);margin-top:4px;line-height:1.6\">لا يتغير الرصيد إلا بعد موافقتك — سجّل أو تجاوز</div></button>\n</div>\n<input type=\"hidden\" name=\"auto_generate\" id=\"ruleMode\" value=\"1\">\n</div>"
 }
 
-fn rule_form_modal(modal_id: str, title: str, action: str, existing: Option<RuleRow>, cats: std.Vec<CategoryRow>, accs: std.Vec<AccountRow>, csrf: str) -> str {
+/// أقرب 3 مواعيد قادمة (معاينة الخادم في RecurringModal).
+fn rule_preview_dates(r: Option<RuleRow>) -> std.Vec<str> needs { std.sys.Clock } {
+    let out: std.Vec<str> = std.Vec.new()
+    let start: str = match r {
+        .Some(x) => if x.next_due_at.len() >= 10 { x.next_due_at.clone() } else { today_iso() },
+        .None => today_iso()
+    }
+    let freq: str = match r {
+        .Some(x) => x.frequency.clone(),
+        .None => "monthly".clone()
+    }
+    let end_d: str = match r {
+        .Some(x) => match x.end_date {
+            .Some(e) => e.clone(),
+            .None => "".clone()
+        },
+        .None => "".clone()
+    }
+    let cur: str = start
+    let i: i64 = 0
+    while i < 3 {
+        if end_d.len() > 0 && cur > end_d {
+            break
+        }
+        out.push(cur.clone())
+        cur = next_due_date(cur, freq)
+        i += 1
+    }
+    out
+}
+
+fn rule_form_modal(modal_id: str, title: str, action: str, existing: Option<RuleRow>, cats: std.Vec<CategoryRow>, accs: std.Vec<AccountRow>, csrf: str) -> str needs { std.sys.Clock } {
     let fields: str = rule_fields(existing, cats, accs)
-    "<div class=\"overlay\" id=\"$modal_id\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>$title</h3><button class=\"x-btn\" onclick=\"tfClose('$modal_id')\">✕</button></div>\n<form method=\"POST\" action=\"$action\">$fields<input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:10px\">حفظ الالتزام</button></form></div></div>"
+    let preview: str = ""
+    let dates: std.Vec<str> = rule_preview_dates(existing)
+    if dates.len() > 0 {
+        preview.push("<div style=\"border:1px solid var(--b);background:var(--card2);padding:12px\">\n<div style=\"display:flex;align-items:center;justify-content:space-between;margin-bottom:8px\"><span class=\"ar\" style=\"font-size:.7rem;color:var(--t3)\">أقرب 3 مواعيد</span><span class=\"mono\" style=\"font-size:.55rem;letter-spacing:1px;color:var(--t4)\">FROM SERVER</span></div>\n<div style=\"display:flex;flex-wrap:wrap;gap:8px\">\n")
+        for i in 0..dates.len() {
+            let d: str = dates.get(i) ?? ""
+            let n: str = "${i + 1}"
+            preview.push("<span class=\"mono\" style=\"font-size:.7rem;font-weight:700;border:1px solid rgba(0,230,118,.27);color:var(--green);background:rgba(0,230,118,.05);padding:2px 8px\">$n. $d</span>\n")
+        }
+        preview.push("</div>\n</div>\n")
+    } else {
+        preview.push("<div style=\"border:1px solid var(--b);background:var(--card2);padding:12px\"><div style=\"display:flex;align-items:center;justify-content:space-between;margin-bottom:8px\"><span class=\"ar\" style=\"font-size:.7rem;color:var(--t3)\">أقرب 3 مواعيد</span><span class=\"mono\" style=\"font-size:.55rem;letter-spacing:1px;color:var(--t4)\">FROM SERVER</span></div><div class=\"mono\" style=\"font-size:.65rem;color:var(--t4)\">لا مواعيد قادمة ضمن حدود تاريخ الانتهاء</div></div>\n")
+    }
+    let notes_field: str = "<div class=\"field\" style=\"margin:0\"><label>// ملاحظات (اختياري)</label><textarea name=\"notes\" rows=\"2\" placeholder=\"مثال: كراء شقة الدار البيضاء — يُدفع أول كل شهر\" style=\"resize:none\"></textarea></div>"
+    let policy_note: str = match existing {
+        .Some(_) => "<div class=\"ar\" style=\"font-size:.62rem;border:1px solid rgba(255,183,77,.27);color:var(--amber);background:rgba(255,183,77,.05);padding:10px\">تعديل المبلغ/الحساب/الفئة يسري على الاستحقاقات القادمة فقط — المعاملات المسجلة وسجلها التاريخي لا يمسّها.</div>"
+        .None => ""
+    }
+    let submit_lbl: str = match existing {
+        .Some(_) => "حفظ التعديلات"
+        .None => "إنشاء الالتزام"
+    }
+    "<div class=\"overlay\" id=\"$modal_id\" style=\"display:none\"><div class=\"modal\" style=\"max-height:92vh\"><div class=\"modal-h\"><h3>$title</h3><button class=\"x-btn\" onclick=\"tfClose('$modal_id')\">✕</button></div>\n<form method=\"POST\" action=\"$action\">$fields$preview$notes_field$policy_note<input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:4px\">$submit_lbl</button></form></div></div>"
 }
 
 pub fn handle_rule_store(req: http.Request, ctx: Ctx) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
@@ -666,4 +760,112 @@ fn rule_by_uuid(user_id: i64, uuid: str) -> Option<RuleRow> needs { sql.Db } fai
         "SELECT r.id, r.uuid, r.name, r.type, r.amount_cents, r.frequency, r.start_date, r.end_date, r.is_active, r.auto_generate, r.next_due_at, r.suspended_reason, r.category_id, COALESCE(c.name, 'غير مصنف') AS category_name, r.account_id, a.name AS account_name FROM recurring_rules r JOIN categories c ON r.category_id = c.id JOIN accounts a ON r.account_id = a.id WHERE r.uuid = ? AND r.user_id = ? AND r.deleted_at IS NULL",
         [sql.text(uuid), sql.int(user_id)],
     )?
+}
+
+/// مكافئ سنوي للمبلغ حسب الدورية.
+fn yearly_equivalent(cents: i64, frequency: str) -> i64 {
+    if frequency == "weekly" {
+        cents * 52
+    } else if frequency == "yearly" {
+        cents
+    } else {
+        cents * 12
+    }
+}
+
+/// هل القاعدة ضمن تبويب النشطة؟ (isRuleInactiveTab في الأصل)
+fn recurring_is_active_tab(r: RuleRow) -> bool {
+    if r.is_active == 1 {
+        return true
+    }
+    false
+}
+
+/// نص العد التنازلي للموعد (dueLabel في الأصل).
+fn due_label_txt(days: i64) -> str {
+    if days == 0 {
+        "اليوم".clone()
+    } else if days == 1 {
+        "غدًا".clone()
+    } else if days == -1 {
+        "متأخر يومًا واحدًا".clone()
+    } else if days > 1 {
+        if days <= 10 { "بعد $days أيام".clone() } else { "بعد $days يومًا".clone() }
+    } else if days < -1 {
+        let late: i64 = -days
+        if late <= 10 { "متأخر بـ$late أيام".clone() } else { "متأخر بـ$late يومًا".clone() }
+    } else {
+        "بلا موعد".clone()
+    }
+}
+
+/// بطاقة قاعدة التزام (RuleCard في الأصل).
+fn rule_card_html(r: RuleRow, inbox: std.Vec<OccurrenceRow>, today: str, cats: std.Vec<CategoryRow>, accs: std.Vec<AccountRow>, csrf: str) -> str needs { std.sys.Random, std.sys.Clock } fails { std.os.Errno } {
+    let cat_color: str = "#00e676"
+    for j in 0..cats.len() {
+        let c: CategoryRow = cats.get(j) ?? CategoryRow { id: 0, name: "", icon: "", color_hex: "", is_system: 0, usage_90d: 0, last_used: "" }
+        if c.id == r.category_id && c.color_hex.len() == 7 {
+            cat_color = c.color_hex
+        }
+    }
+    // الحالة
+    let (st_lbl, st_color): (str, str) = match r.suspended_reason {
+        .Some(_) => ("معلّق تلقائيًا", "var(--amber)")
+        .None => if r.is_active == 1 { ("نشط", "var(--green)") } else { ("موقوف يدويًا", "var(--amber)") }
+    }
+    let ended: bool = match r.end_date {
+        .Some(ed) => ed < today
+        .None => false
+    }
+    if ended {
+        st_lbl = "منتهي".clone()
+        st_color = "var(--t4)"
+    }
+    let type_color: str = if r.type == "income" { "var(--cyan)" } else { "var(--red)" }
+    let arrow: str = if r.type == "income" { "↑" } else { "↓" }
+    let type_lbl: str = if r.type == "income" { "دخل" } else { "مصروف" }
+    let amount_txt: str = fmt_mad(r.amount_cents)
+    let freq_lbl: str = if r.frequency == "weekly" { "أسبوعي" } else if r.frequency == "yearly" { "سنوي" } else { "شهري" }
+    let rule_nm: str = esc(r.name)
+    let cat_nm: str = esc(r.category_name)
+    let acc_nm: str = esc(r.account_name)
+    let auto_lbl: str = if r.auto_generate == 1 { "تلقائي" } else { "اسألني" }
+    // السطر القادم
+    let next_line: str = if r.is_active == 1 && r.next_due_at.len() >= 10 {
+        let dd: i64 = days_between(today, r.next_due_at)
+        let dlbl: str = due_label_txt(dd)
+        "القادم: ${r.next_due_at} ($dlbl)"
+    } else {
+        match r.end_date {
+            .Some(ed) => "انتهى في $ed"
+            .None => "موقوف".clone()
+        }
+    }
+    // +N بانتظار قرارك
+    let open_n: i64 = 0
+    for j in 0..inbox.len() {
+        let o: OccurrenceRow = inbox.get(j) ?? OccurrenceRow { id: 0, recurring_rule_id: 0, due_date: "", status: "pending", amount_cents: 0, type: "expense", account_name: "", category_name: "", rule_name: "", transaction_id: .None }
+        if o.recurring_rule_id == r.id {
+            open_n += 1
+        }
+    }
+    let open_pill: str = if open_n > 0 { "<span class=\"mono\" style=\"font-size:.58rem;border:1px solid rgba(255,183,77,.33);color:var(--amber);background:rgba(255,183,77,.05);padding:1px 6px\">+$open_n بانتظار قرارك</span>" } else { "" }
+    let suspend_box: str = match r.suspended_reason {
+        .Some(reason) => "<div class=\"ar\" style=\"font-size:.62rem;margin-top:8px;border:1px solid rgba(255,183,77,.27);color:var(--amber);background:rgba(255,183,77,.05);padding:6px\">عُلّق تلقائيًا: ${esc(reason)}</div>"
+        .None => ""
+    }
+    // أزرار التحكم
+    let toggle_title: str = if r.is_active == 1 { "إيقاف مؤقت" } else { "استئناف" }
+    let toggle_color: str = if r.is_active == 1 { "var(--amber)" } else { "var(--green)" }
+    let toggle_glyph: str = if r.is_active == 1 {
+        "<svg width=\"13\" height=\"13\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><rect x=\"3\" y=\"4.5\" width=\"14\" height=\"11\"/><path d=\"M3.5 8.5h13\"/></svg>"
+    } else {
+        "<svg width=\"13\" height=\"13\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><path d=\"M4 4l12 12M16 4L4 16\" stroke-linecap=\"round\"/></svg>"
+    }
+    let gear_ic: str = icon("gear")
+    let del_ic: str = "<svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M4 5h12M8 5V3.5h4V5M6 5l.7 11h6.6L14 5M8.5 8v5M11.5 8v5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+    let rid: str = "${r.id}"
+    let rule_uuid: str = r.uuid
+    let edit_modal_html: str = rule_form_modal("ruleEdit$rid", "تعديل الالتزام", "/recurring/$rule_uuid/update", .Some(r.clone()), cats, accs, csrf)
+    "<div class=\"card\" style=\"position:relative;overflow:hidden;padding:16px\">\n<div style=\"position:absolute;top:0;inset-inline:0;height:2px;background:$cat_color\"></div>\n<div style=\"display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin:4px 0 12px\">\n<div style=\"display:flex;align-items:center;gap:8px;min-width:0\">\n<span style=\"width:10px;height:10px;border-radius:999px;background:$cat_color;flex-shrink:0\"></span>\n<span class=\"ar\" style=\"font-size:.85rem;font-weight:700;color:var(--t1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap\">$rule_nm</span>\n<span class=\"mono\" style=\"font-size:.52rem;letter-spacing:1px;border:1px solid color-mix(in srgb,$type_color 33%,transparent);color:$type_color;background:color-mix(in srgb,$type_color 5%,transparent);padding:1px 6px;flex-shrink:0\" dir=\"ltr\">$arrow $type_lbl</span>\n</div>\n<div style=\"display:flex;align-items:center;gap:6px;flex-shrink:0\">\n<form method=\"POST\" action=\"/recurring/${r.uuid}/toggle\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-sm\" type=\"submit\" title=\"$toggle_title\" style=\"color:$toggle_color;padding:6px 8px\">$toggle_glyph</button></form>\n<button class=\"icon-btn\" data-open=\"ruleEdit$rid\" title=\"تعديل\">$gear_ic</button>\n<form method=\"POST\" action=\"/recurring/${r.uuid}/delete\" data-confirm=\"حذف الالتزام «$rule_nm» نهائياً؟ لن يُسجَّل شيء جديد بعده. المعاملات المسجلة سابقًا وسجل الاستحقاقات يبقىان كما هما — لا يُحذف تاريخ مالي.\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"icon-btn del\" type=\"submit\" title=\"حذف\">$del_ic</button></form>\n</div>\n</div>\n<div style=\"display:flex;align-items:baseline;justify-content:space-between;margin-bottom:4px\">\n<span class=\"mono\" style=\"font-size:1rem;font-weight:700;color:var(--t1)\">$amount_txt <small style=\"font-size:.55rem;font-weight:400;color:var(--t4)\">MAD / $freq_lbl</small></span>\n<span class=\"mono\" style=\"font-size:.62rem;border:1px solid color-mix(in srgb,$st_color 33%,transparent);color:$st_color;background:color-mix(in srgb,$st_color 5%,transparent);padding:1px 8px\">$st_lbl</span>\n</div>\n<div class=\"mono\" style=\"font-size:.6rem;display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--t3)\"><span>$cat_nm</span><span>·</span><span>$acc_nm</span><span>·</span><span>$auto_lbl</span></div>\n<div style=\"display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px\">\n<span class=\"mono\" style=\"font-size:.6rem;color:var(--t4)\">$next_line</span>\n$open_pill\n</div>\n$suspend_box\n</div>\n$edit_modal_html"
 }
