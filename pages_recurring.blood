@@ -258,7 +258,7 @@ pub fn generate_occurrences(now_date: str) -> i64 needs { sql.Db, std.sys.Clock,
                 let user_id: i64 = sql.scalar<i64>("SELECT user_id FROM recurring_rules WHERE id = ?", [sql.int(r.id)])?
                 let amount_txt: str = fmt_mad(r.amount_cents)
                 let rule_name: str = esc(r.name)
-                let data_j: str = "{\"title\":\"التزام بانتظار موافقتك\",\"body\":\"$rule_name بمبلغ $amount_txt د.م.\",\"icon\":\"🔁\",\"color\":\"gold\"}"
+                let data_j: str = "{\"title\":\"التزام بانتظار موافقتك\",\"body\":\"$rule_name بمبلغ $amount_txt MAD\",\"icon\":\"🔁\",\"color\":\"gold\"}"
                 let _ = sql.exec(
                     "INSERT INTO notifications(user_id, type, data_json, created_at) VALUES(?, 'recurring', ?, ?)",
                     [sql.int(user_id), sql.text(data_j), sql.text(stamp)],

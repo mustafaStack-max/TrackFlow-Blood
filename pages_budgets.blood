@@ -209,7 +209,7 @@ fn build_budgets_page(rows: std.Vec<BudgetRow>, cats: std.Vec<CategoryRow>, user
                 let daily: i64 = spent / (win.length_days - win.days_left + 1)
                 let projected: i64 = daily * win.length_days
                 let proj_txt: str = fmt_mad(projected)
-                projection = "<div class=\"kpi-lbl\">متوقع بنهاية الفترة: <span class=\"mono priv\">$proj_txt</span> د.م.</div>"
+                projection = "<div class=\"kpi-lbl\">متوقع بنهاية الفترة: <span class=\"mono priv\">$proj_txt</span> MAD</div>"
             }
             let overrun: str = if status == "exceeded" {
                 "<div class=\"kpi-lbl down\">تجاوزت الحد بالفعل</div>"

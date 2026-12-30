@@ -48,7 +48,7 @@ fn build_transfers_page(rows: std.Vec<TransferRow>, accs: std.Vec<AccountRow>, t
     let plus_ic: str = icon("plus")
     let swap_ic: str = icon("swap")
     let s: str = page_head("التحويلات", "تحويلاتك بين الحسابات — معزولة عن الإحصائيات", "<button class=\"btn btn-primary\" data-open=\"trModal\">$plus_ic تحويل جديد</button>")
-    s.push("<div class=\"grid g3\" style=\"margin-bottom:20px\">\n<div class=\"card\"><div class=\"kpi-lbl\">إجمالي المحوّل</div><div class=\"kpi-val amount priv\">$total_txt</div><div class=\"kpi-lbl\">د.م.</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">إجمالي الرسوم</div><div class=\"kpi-val amount neg priv\">$fees_txt</div><div class=\"kpi-lbl\">د.م.</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">عدد التحويلات</div><div class=\"kpi-val\">$count</div></div>\n</div>\n")
+    s.push("<div class=\"grid g3\" style=\"margin-bottom:20px\">\n<div class=\"card\"><div class=\"kpi-lbl\">إجمالي المحوّل</div><div class=\"kpi-val amount priv\">$total_txt</div><div class=\"kpi-lbl\">MAD</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">إجمالي الرسوم</div><div class=\"kpi-val amount neg priv\">$fees_txt</div><div class=\"kpi-lbl\">MAD</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">عدد التحويلات</div><div class=\"kpi-val\">$count</div></div>\n</div>\n")
     if rows.len() == 0 {
         let emp: str = empty_state("🔄", "لا تحويلات بعد — حوّل بين حساباتك بسهولة")
         s.push("<div class=\"card\">$emp</div>")

@@ -67,10 +67,19 @@ pub fn icon(name: str) -> str {
     }
 }
 
-/// رأس صفحة كامل مع الخطوط والثيم ورمز CSRF.
+/// شعار القمم الثلاث (logo.svg في الأصل) — قمم #00e676.
+pub fn logo_peaks(size: f64) -> str {
+    let sz: str = f2(size)
+    "<svg width=\"$sz\" height=\"$sz\" viewBox=\"0 0 96 96\" fill=\"none\" style=\"color:var(--green);filter:drop-shadow(0 0 12px color-mix(in srgb, var(--green) 45%, transparent))\"><g stroke=\"currentColor\" stroke-width=\"7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M26 70 L48 48 L70 70\" opacity=\"0.35\"/><path d=\"M26 52 L48 30 L70 52\" opacity=\"0.7\"/><path d=\"M38 30 L48 20 L58 30\"/></g></svg>"
+}
+
+/// ملف /logo.svg الخام (favicon + شعار عام).
+pub const LOGO_SVG: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"96\" height=\"96\" viewBox=\"0 0 96 96\" fill=\"none\"><g stroke=\"#00e676\" stroke-width=\"7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M26 70 L48 48 L70 70\" opacity=\"0.35\"/><path d=\"M26 52 L48 30 L70 52\" opacity=\"0.7\"/><path d=\"M38 30 L48 20 L58 30\"/></g></svg>"
+
+/// رأس صفحة كامل مع الخطوات والثيم ورمز CSRF.
 pub fn head_html(title: str, csrf: str) -> str {
     let t: str = esc(title)
-    "<!doctype html>\n<html lang=\"ar\" dir=\"rtl\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"csrf\" content=\"$csrf\">\n<title>$t — TrackFlow</title>\n<link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">\n<link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>\n<link href=\"https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap\" rel=\"stylesheet\">\n<link rel=\"stylesheet\" href=\"/assets/app.css\">\n</head>\n<body>\n"
+    "<!doctype html>\n<html lang=\"ar\" dir=\"rtl\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"csrf\" content=\"$csrf\">\n<title>$t — TrackFlow</title>\n<link rel=\"icon\" type=\"image/svg+xml\" href=\"/logo.svg\">\n<link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">\n<link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>\n<link href=\"https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap\" rel=\"stylesheet\">\n<link rel=\"stylesheet\" href=\"/assets/app.css\">\n</head>\n<body>\n"
 }
 
 pub fn scripts_html() -> str {
@@ -119,7 +128,8 @@ pub fn app_shell(active: str, title: str, user: UserInfo, net_worth_cents: i64, 
     let accounts_line: str = accounts_txt(accounts_count)
     let s: str = head_html(title, csrf)
     let clock_ic: str = icon("clock")
-    s.push("<div class=\"shell\">\n<aside class=\"side\">\n<div class=\"side-head\">\n<div class=\"logo-mark\">TF</div>\n<div class=\"t\">TrackFlow<small>BLOOD EDITION</small></div>\n</div>\n<nav class=\"side-nav\">\n<div class=\"side-group\">الرئيسية</div>\n")
+    let peaks: str = logo_peaks(30.0)
+    s.push("<div class=\"shell\">\n<aside class=\"side\">\n<div class=\"side-head\">\n<a class=\"brand\" href=\"/dashboard\">$peaks<div class=\"t\">TRACK<span class=\"hl\">FLOW</span><small>// FINANCIAL OS</small></div></a>\n</div>\n<nav class=\"side-nav\">\n<div class=\"side-group\">الرئيسية</div>\n")
     s.push(nav_item("/dashboard", "لوحة التحكم", "grid", active, ""))
     s.push(nav_item("/transactions", "المعاملات", "receipt", active, count_badge(tx_count)))
     s.push(nav_item("/transfers", "التحويلات", "swap", active, ""))
@@ -132,7 +142,7 @@ pub fn app_shell(active: str, title: str, user: UserInfo, net_worth_cents: i64, 
     s.push(nav_item("/recurring", "الالتزامات المتكررة", "repeat", active, ""))
     s.push("<a class=\"nav-item\" style=\"opacity:.45;cursor:default\">$clock_ic<span class=\"nav-label\">سجل العمليات</span><span class=\"nav-badge soon\">قريباً</span></a>\n<div class=\"side-group\">الذكاء الاصطناعي</div>\n")
     s.push(nav_item("/agent", "المساعد الذكي", "robot", active, ""))
-    s.push("</nav>\n<div class=\"side-foot\">\n<a class=\"foot-user\" href=\"/profile\">\n<div class=\"avatar\">$initials</div>\n<div class=\"meta\">\n<div class=\"n\">$username</div>\n<div class=\"w\"><span class=\"priv\">$net_worth</span> د.م. · $accounts_line</div>\n</div>\n</a>\n<div style=\"display:flex;gap:6px;padding:6px 4px\">\n")
+    s.push("</nav>\n<div class=\"side-foot\">\n<a class=\"foot-user\" href=\"/profile\">\n<div class=\"avatar\">$initials</div>\n<div class=\"meta\">\n<div class=\"n\">$username</div>\n<div class=\"w\"><span class=\"priv\">$net_worth</span> MAD · $accounts_line</div>\n</div>\n</a>\n<div style=\"display:flex;gap:6px;padding:6px 4px\">\n")
     let user_ic: str = icon("user")
     let gear_ic: str = icon("gear")
     let logout_ic: str = icon("logout")
@@ -153,12 +163,20 @@ pub fn app_shell(active: str, title: str, user: UserInfo, net_worth_cents: i64, 
     s
 }
 
-/// هيكل صفحات الضيوف (الدخول/التسجيل).
-pub fn auth_shell(title: str, content: str) -> str {
+/// هيكل صفحات الضيوف (الدخول/التسجيل) — GuestLayout من الأصل:
+/// شعار القمم بتوهج، خلفية شبكية 40px، شريط لوني أخضر→سماوي، تذييل، رابط عودة.
+pub fn auth_shell(title: str, content: str) -> str needs { std.sys.Clock } {
     let s: str = head_html(title, "")
-    s.push("<div class=\"auth-body\">\n<div class=\"auth-card\">\n<div class=\"auth-logo\"><div class=\"logo-mark\">TF</div><div class=\"t\">TrackFlow</div></div>\n<div class=\"auth-sub\">أموالك بوضوحٍ تام، وقراراتك بثقةٍ كاملة</div>\n")
+    let year: i32 = now_year()
+    let big_peaks: str = logo_peaks(76.0)
+    let mini_peaks: str = logo_peaks(16.0)
+    s.push("<div class=\"guest-scene\">\n<div class=\"guest-bg\"></div>\n<div class=\"guest-grid\"></div>\n")
+    s.push("<a class=\"guest-brand\" href=\"/\">\n<div class=\"gb-wrap\"><div class=\"gb-glow\"></div>$big_peaks</div>\n<div class=\"gb-word\"><div class=\"w\">TRACK<span class=\"hl\">FLOW</span></div><div class=\"os\">// FINANCIAL OS</div></div>\n</a>\n")
+    s.push("<div class=\"guest-card\">\n<div class=\"guest-bar\"></div>\n<div class=\"guest-card-in\">\n")
     s.push(content)
-    s.push("</div>\n</div>\n")
+    s.push("</div>\n<div class=\"guest-foot\">\n<div class=\"gf-in\">$mini_peaks<span class=\"gf-txt\">© $year TRACKFLOW · ALL RIGHTS RESERVED</span></div>\n</div>\n</div>\n")
+    s.push("<div class=\"guest-back\">\n<a href=\"/\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><path d=\"M13 5l-6 5 6 5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg> العودة للرئيسية</a>\n</div>\n")
+    s.push("</div>\n")
     s.push(scripts_html())
     s
 }

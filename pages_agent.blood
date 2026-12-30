@@ -353,7 +353,7 @@ fn impact_details(a: PendingRow, impact: std.json.Value) -> str {
         let date: str = jv_get_str(payload, "transaction_date")
         let pay: str = jv_get_str(payload, "payment_method")
         let amount_txt: str = fmt_mad(amount)
-        s.push("<div class=\"impact-box\"><div class=\"impact-row\"><span>الوصف</span><b>${esc(desc)}</b></div><div class=\"impact-row\"><span>المبلغ</span><b style=\"color:var(--red)\">$amount_txt د.م. ${if tx_type == "expense" { "(مصروف)" } else { "(دخل)" }}</b></div><div class=\"impact-row\"><span>التاريخ</span><b>$date</b></div><div class=\"impact-row\"><span>طريقة الدفع</span><b>$pay</b></div></div>\n")
+        s.push("<div class=\"impact-box\"><div class=\"impact-row\"><span>الوصف</span><b>${esc(desc)}</b></div><div class=\"impact-row\"><span>المبلغ</span><b style=\"color:var(--red)\">$amount_txt MAD ${if tx_type == "expense" { "(مصروف)" } else { "(دخل)" }}</b></div><div class=\"impact-row\"><span>التاريخ</span><b>$date</b></div><div class=\"impact-row\"><span>طريقة الدفع</span><b>$pay</b></div></div>\n")
         // أثر الحساب
         match impact.get_view("account") {
             .Some(acc_v) => {
@@ -405,7 +405,7 @@ fn impact_details(a: PendingRow, impact: std.json.Value) -> str {
         let warn_txt: str = fmt_mad(warn_at)
         let critical_txt: str = fmt_mad(critical_at)
         let warn_row: str = if warning.len() > 0 { "<div class=\"ar\" style=\"border:1px solid rgba(244,67,54,.4);color:var(--red);background:rgba(244,67,54,.05);font-size:.62rem;padding:4px 8px;margin-top:8px\">$warning</div>\n" } else { "" }
-        s.push("<div class=\"impact-box\"><div class=\"impact-row\"><span>التصنيف</span><b>${esc(cat_name)}</b></div><div class=\"impact-row\"><span>المبلغ</span><b style=\"color:var(--green)\">$amount_txt د.م. / $period_label</b></div><div class=\"impact-row\"><span>تنبيه تحذيري عند</span><b>$warn_txt د.م.</b></div><div class=\"impact-row\"><span>تنبيه حرج عند</span><b style=\"color:var(--red)\">$critical_txt د.م.</b></div>$warn_row</div>\n")
+        s.push("<div class=\"impact-box\"><div class=\"impact-row\"><span>التصنيف</span><b>${esc(cat_name)}</b></div><div class=\"impact-row\"><span>المبلغ</span><b style=\"color:var(--green)\">$amount_txt MAD / $period_label</b></div><div class=\"impact-row\"><span>تنبيه تحذيري عند</span><b>$warn_txt MAD</b></div><div class=\"impact-row\"><span>تنبيه حرج عند</span><b style=\"color:var(--red)\">$critical_txt MAD</b></div>$warn_row</div>\n")
         return s
     }
     if a.action_type == "create_recurring_rule" {
@@ -419,7 +419,7 @@ fn impact_details(a: PendingRow, impact: std.json.Value) -> str {
         let amount_txt: str = fmt_mad(amount)
         let monthly_txt: str = fmt_mad(monthly)
         let yearly_txt: str = fmt_mad(yearly)
-        s.push("<div class=\"impact-box\"><div class=\"impact-row\"><span>الاسم</span><b>${esc(name)}</b></div><div class=\"impact-row\"><span>النوع</span><b>$type_label</b></div><div class=\"impact-row\"><span>المبلغ</span><b>$amount_txt د.م.</b></div><div class=\"impact-row\"><span>التكرار</span><b>$freq_label</b></div><div class=\"impact-row\"><span>المعادل الشهري</span><b>$monthly_txt د.م.</b></div><div class=\"impact-row\"><span>المعادل السنوي</span><b>$yearly_txt د.م.</b></div><div class=\"impact-row\"><span>التسجيل</span><b>$reg_label</b></div></div>\n")
+        s.push("<div class=\"impact-box\"><div class=\"impact-row\"><span>الاسم</span><b>${esc(name)}</b></div><div class=\"impact-row\"><span>النوع</span><b>$type_label</b></div><div class=\"impact-row\"><span>المبلغ</span><b>$amount_txt MAD</b></div><div class=\"impact-row\"><span>التكرار</span><b>$freq_label</b></div><div class=\"impact-row\"><span>المعادل الشهري</span><b>$monthly_txt MAD</b></div><div class=\"impact-row\"><span>المعادل السنوي</span><b>$yearly_txt MAD</b></div><div class=\"impact-row\"><span>التسجيل</span><b>$reg_label</b></div></div>\n")
         return s
     }
     s

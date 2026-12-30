@@ -47,7 +47,7 @@ pub fn handle_global_search(req: http.Request, ctx: Ctx) -> http.Response needs 
         let desc: str = if r.description.len() > 0 { esc(r.description) } else { "معاملة" }
         let amount: str = fmt_mad(r.amount_cents)
         let rdate: str = r.d
-        let sub: str = "$rdate · $amount د.م."
+        let sub: str = "$rdate · $amount MAD"
         let url: str = "/transactions?q=${esc(r.description)}"
         body.push("{\"kind\":\"معاملة\",\"title\":\"$desc\",\"subtitle\":\"$sub\",\"url\":\"$url\"}")
     }

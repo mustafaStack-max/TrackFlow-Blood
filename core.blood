@@ -176,7 +176,8 @@ pub fn month_label(move ym: str) -> str {
 
 // ── المال ──
 
-/// تنسيق مبلغ بالسنتيمات إلى نص عربي بفواصل، مثل 1,234.56 (fmtMAD في الأصل).
+/// تنسيق مبلغ بالسنتيمات بصيغة ar-MA كما في الأصل (fmtMAD):
+/// فاصل آلاف «.» وفاصلة عشرية «,» مع إسقاط الأصفار الزائدة (1.250 و 12.749,5).
 pub fn fmt_mad(cents: i64) -> str {
     let sign: str = if cents < 0 { "-" } else { "" }
     let abs: i64 = if cents < 0 { -cents } else { cents }
@@ -185,8 +186,12 @@ pub fn fmt_mad(cents: i64) -> str {
     let whole_txt: str = group_thousands(mut whole)
     if frac == 0 {
         "$sign$whole_txt"
+    } else if frac % 10 == 0 {
+        // 0,50 → «,5» — إسقاط الصفر الزائد
+        let f1: i64 = frac / 10
+        "$sign$whole_txt,$f1"
     } else {
-        "$sign$whole_txt.${p2_frac(frac)}"
+        "$sign$whole_txt,${p2_frac(frac)}"
     }
 }
 
@@ -224,7 +229,8 @@ fn group_thousands(mut v: i64) -> str {
         i -= 1
         out.push(groups.get(i) ?? "")
         if i > 0 {
-            out.push(",")
+            // فاصل الآلاف بصيغة ar-MA
+            out.push(".")
         }
     }
     out

@@ -415,6 +415,7 @@ fn dispatch(req: http.Request, ctx: Ctx) -> http.Response
         }
         62u32 => http.Response.text(200, APP_CSS.clone()).with_content_type("text/css; charset=utf-8")
         63u32 => http.Response.text(200, APP_JS.clone()).with_content_type("application/javascript; charset=utf-8")
+        66u32 => http.Response.text(200, LOGO_SVG.clone()).with_content_type("image/svg+xml")
         _ => not_found(ctx),
     }
 }
@@ -432,7 +433,7 @@ fn method_str(m: http.Method) -> str {
     }
 }
 
-fn not_found(ctx: Ctx) -> http.Response {
+fn not_found(ctx: Ctx) -> http.Response needs { std.sys.Clock } {
     let body: str = "<div style=\"display:grid;place-items:center;min-height:80vh;text-align:center\"><div><div style=\"font-size:4rem\">🧭</div><h2>الصفحة غير موجودة</h2><p style=\"color:var(--t3)\">404 — الرابط الذي طلبته غير متوفر.</p><a class=\"btn btn-primary\" href=\"/dashboard\" style=\"margin-top:14px\">لوحة التحكم</a></div></div>"
     let page: str = auth_shell("404", body)
     html_response(404, page)
@@ -505,6 +506,7 @@ pub layer TrackApp: http.App
         b.add_endpoint(http.post_route("/agent/actions/{token}/reject"), 61u32)?
         b.add_endpoint(http.get_route("/assets/app.css"), 62u32)?
         b.add_endpoint(http.get_route("/assets/app.js"), 63u32)?
+        b.add_endpoint(http.get_route("/logo.svg"), 66u32)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {

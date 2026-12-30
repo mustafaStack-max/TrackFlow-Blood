@@ -18,14 +18,42 @@ fn auth_error_msg(e: AuthError) -> str {
     }
 }
 
-pub fn page_login(q: str, ctx: Ctx) -> http.Response {
+/// حقل ضيف: تسمية mono + أيقونة داخل الحقل.
+fn guest_field(label: str, name: str, ftype: str, value: str, placeholder: str, error: str, icon_svg: str, dir_ltr: bool) -> str {
+    let err_html: str = if error.len() > 0 {
+        let e: str = esc(error)
+        "<span class=\"err\">$e</span>"
+    } else {
+        ""
+    }
+    let dir_attr: str = if dir_ltr { " dir=\"ltr\" style=\"text-align:start\"" } else { "" }
+    let v: str = esc(value)
+    let ph: str = esc(placeholder)
+    "<div class=\"gfield\"><label>//$label</label><div class=\"gi\"><span class=\"fic\">$icon_svg</span><input type=\"$ftype\" name=\"$name\" value=\"$v\" placeholder=\"$ph\"$dir_attr required>$err_html</div></div>"
+}
+
+fn icon_mail() -> str {
+    "<svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\"><rect x=\"2\" y=\"4\" width=\"16\" height=\"12\" rx=\"1.5\"/><path d=\"M2 6l8 5 8-5\" stroke-linejoin=\"round\"/></svg>"
+}
+
+fn icon_lock() -> str {
+    "<svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\"><rect x=\"4\" y=\"8\" width=\"12\" height=\"9\" rx=\"1.5\"/><path d=\"M7 8V6a3 3 0 0 1 6 0v2\" stroke-linecap=\"round\"/></svg>"
+}
+
+fn icon_user_sm() -> str {
+    "<svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\"><circle cx=\"10\" cy=\"7\" r=\"3.5\"/><path d=\"M3.5 17c.8-3.2 3.4-5 6.5-5s5.7 1.8 6.5 5\" stroke-linecap=\"round\"/></svg>"
+}
+
+pub fn page_login(q: str, ctx: Ctx) -> http.Response needs { std.sys.Clock } {
     if ctx.user is .Some {
         return redirect("/dashboard")
     }
     let err: str = q_param(q, "err")
-    let f_email: str = field("البريد الإلكتروني", "email", "email", "", "you@trackflow.ma", err)
-    let f_pass: str = field("كلمة المرور", "password", "password", "", "••••••••", "")
-    let body: str = "<form method=\"POST\" action=\"/login\">\n$f_email\n$f_pass\n<button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:8px\">تسجيل الدخول</button>\n</form>\n<div class=\"auth-foot\">ليس لديك حساب؟ <a href=\"/register\">أنشئ حساباً جديداً</a></div>"
+    let mail_ic: str = icon_mail()
+    let lock_ic: str = icon_lock()
+    let f_email: str = guest_field("البريد الإلكتروني", "email", "email", "", "you@trackflow.ma", err, mail_ic, true)
+    let f_pass: str = guest_field("كلمة المرور", "password", "password", "", "••••••••", "", lock_ic, true)
+    let body: str = "<div class=\"gform-h\"><div class=\"t\">تسجيل <span class=\"hl\">الدخول</span></div><div class=\"s\">// ACCESS YOUR FINANCIAL TERMINAL</div></div>\n<form method=\"POST\" action=\"/login\">\n$f_email\n<div class=\"gfield\"><label>// كلمة المرور</label><div class=\"gi\"><span class=\"fic\">$lock_ic</span><input type=\"password\" name=\"password\" id=\"loginPass\" placeholder=\"••••••••\" dir=\"ltr\" style=\"text-align:start\" required><button type=\"button\" class=\"eye-btn\" onclick=\"tfTogglePass('loginPass', this)\" title=\"إظهار كلمة المرور\">$lock_ic</button></div></div>\n<div class=\"remember\">\n<label class=\"lbl\" onclick=\"tfToggleRemember(this)\"><span class=\"sw\"><i></i></span>تذكرني</label>\n<a href=\"/login\" style=\"color:var(--cyan);font-size:.7rem\">نسيت كلمة المرور؟</a>\n</div>\n<button class=\"btn-term\" type=\"submit\">\n<svg width=\"14\" height=\"14\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><path d=\"M12 3H4v14h8M8 10h9M14 6.5L17.5 10 14 13.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>\n// تسجيل الدخول //</button>\n</form>\n<div class=\"g-link-row\">ليس لديك حساب؟ <a href=\"/register\" style=\"color:var(--green)\">أنشئ حسابًا جديدًا</a></div>"
     html_response(200, auth_shell("تسجيل الدخول", body))
 }
 
@@ -61,17 +89,26 @@ pub fn handle_login(req: http.Request, ctx: Ctx) -> http.Response
     }
 }
 
-pub fn page_register(q: str, ctx: Ctx) -> http.Response {
+pub fn page_register(q: str, ctx: Ctx) -> http.Response needs { std.sys.Clock } {
     if ctx.user is .Some {
         return redirect("/dashboard")
     }
     let err: str = q_param(q, "err")
-    let f_user: str = field("اسم المستخدم", "username", "text", "", "مثال: youssef", "")
-    let f_email: str = field("البريد الإلكتروني", "email", "email", "", "you@trackflow.ma", "")
-    let f_pass: str = field("كلمة المرور", "password", "password", "", "••••••••", "")
-    let f_pass2: str = field("تأكيد كلمة المرور", "password_confirmation", "password", "", "••••••••", err)
-    let body: str = "<form method=\"POST\" action=\"/register\">\n$f_user\n$f_email\n$f_pass\n$f_pass2\n<button class=\"btn btn-primary\" type=\"submit\" style=\"width:100%;margin-top:8px\">إنشاء الحساب</button>\n</form>\n<div class=\"auth-foot\">لديك حساب بالفعل؟ <a href=\"/login\">سجّل الدخول</a></div>"
-    html_response(200, auth_shell("حساب جديد", body))
+    let user_ic: str = icon_user_sm()
+    let mail_ic: str = icon_mail()
+    let lock_ic: str = icon_lock()
+    let f_user: str = guest_field("اسم المستخدم", "username", "text", "", "مثال: youssef", "", user_ic, false)
+    let f_email: str = guest_field("البريد الإلكتروني", "email", "email", "", "you@trackflow.ma", "", mail_ic, true)
+    let err_div: str = if err.len() > 0 {
+        let e: str = esc(err)
+        "<span class=\"err\">$e</span>"
+    } else {
+        ""
+    }
+    let f_pass: str = "<div class=\"gfield\"><label>// كلمة المرور</label><div class=\"gi\"><span class=\"fic\">$lock_ic</span><input type=\"password\" name=\"password\" id=\"regPass\" placeholder=\"••••••••\" dir=\"ltr\" style=\"text-align:start\" required oninput=\"tfPwStrength()\"><button type=\"button\" class=\"eye-btn\" onclick=\"tfTogglePass('regPass', this)\" title=\"إظهار كلمة المرور\">$lock_ic</button></div><div class=\"pw-strength\" id=\"pwStrength\" style=\"display:none\"><i></i><i></i><i></i><i></i><span class=\"lbl\"></span></div></div>"
+    let f_pass2: str = "<div class=\"gfield\"><label>// تأكيد كلمة المرور</label><div class=\"gi\"><span class=\"fic\">$lock_ic</span><input type=\"password\" name=\"password_confirmation\" id=\"regPass2\" placeholder=\"••••••••\" dir=\"ltr\" style=\"text-align:start\" required oninput=\"tfPwMatch()\"><button type=\"button\" class=\"eye-btn\" onclick=\"tfTogglePass('regPass2', this)\" title=\"إظهار التأكيد\">$lock_ic</button></div><div class=\"pw-match\" id=\"pwMatch\" style=\"display:none\">✓ كلمتا المرور متطابقتان</div>$err_div</div>"
+    let body: str = "<div class=\"gform-h\"><div class=\"t\">إنشاء <span class=\"hl\">حساب</span></div><div class=\"s\">// START YOUR FINANCIAL JOURNEY</div></div>\n<form method=\"POST\" action=\"/register\">\n$f_user\n$f_email\n$f_pass\n$f_pass2\n<button class=\"btn-term\" type=\"submit\" style=\"margin-top:6px\">\n<svg width=\"14\" height=\"14\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><path d=\"M10 4v12M4 10h12\" stroke-linecap=\"round\"/></svg>\n// إنشاء الحساب //</button>\n</form>\n<div class=\"g-link-row\">لديك حساب بالفعل؟ <a href=\"/login\" style=\"color:var(--cyan)\">تسجيل الدخول</a></div>"
+    html_response(200, auth_shell("إنشاء حساب", body))
 }
 
 pub fn handle_register(req: http.Request, ctx: Ctx) -> http.Response

@@ -14,12 +14,15 @@ test "uuid_v4 يولّد شكلاً صحيحاً" {
 }
 
 test "fmt_mad ينسق المبالغ" {
+    // صيغة ar-MA كما في الأصل: آلاف «.» وعشري «,» وإسقاط الأصفار الزائدة
     assert fmt_mad(0) == "0"
-    assert fmt_mad(1250) == "12.50"
-    assert fmt_mad(123456789) == "1,234,567.89"
-    assert fmt_mad(-5) == "-0.05"
-    assert fmt_mad(100000) == "1,000"
-    assert fmt_mad(1005) == "10.05"
+    assert fmt_mad(1250) == "12,5"
+    assert fmt_mad(123456789) == "1.234.567,89"
+    assert fmt_mad(-5) == "-0,05"
+    assert fmt_mad(100000) == "1.000"
+    assert fmt_mad(1005) == "10,05"
+    assert fmt_mad(125000) == "1.250"
+    assert fmt_mad(1274950) == "12.749,5"
 }
 
 test "fmt_pct ينسق النسب" {

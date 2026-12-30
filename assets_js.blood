@@ -201,6 +201,46 @@ pub const APP_JS: str = r###"(function () {
     });
   }
 
+  /* ── نماذج الضيوف: عين كلمة المرور + القوة + التطابق + تذكرني ── */
+  window.tfTogglePass = function (id, btn) {
+    var inp = document.getElementById(id);
+    if (!inp) { return; }
+    inp.type = inp.type === "password" ? "text" : "password";
+    if (btn) { btn.classList.toggle("on", inp.type === "text"); }
+  };
+  window.tfPwStrength = function () {
+    var inp = document.getElementById("regPass");
+    var box = document.getElementById("pwStrength");
+    if (!inp || !box) { return; }
+    var v = inp.value || "";
+    if (!v) { box.style.display = "none"; return; }
+    var rules = [/.{8,}/, /[A-Z\u0621-\u064A]/, /\d/, /[^\W_]/];
+    var score = 0;
+    rules.forEach(function (r) { if (r.test(v)) { score += 1; } });
+    var color = score <= 1 ? "var(--red)" : score <= 2 ? "var(--amber)" : "var(--green)";
+    var label = score <= 1 ? "ضعيفة" : score <= 2 ? "متوسطة" : "قوية";
+    box.style.display = "flex";
+    box.querySelectorAll("i").forEach(function (b, i) {
+      b.style.background = i < score ? color : "var(--b)";
+    });
+    var lbl = box.querySelector(".lbl");
+    if (lbl) { lbl.textContent = label; lbl.style.color = color; }
+  };
+  window.tfPwMatch = function () {
+    var a = document.getElementById("regPass");
+    var b = document.getElementById("regPass2");
+    var m = document.getElementById("pwMatch");
+    if (!a || !b || !m) { return; }
+    m.style.display = b.value && b.value === a.value ? "block" : "none";
+    b.style.borderColor = b.value && b.value === a.value ? "var(--green)" : "";
+  };
+  window.tfToggleRemember = function (el) {
+    var sw = el.querySelector(".sw");
+    if (sw) { sw.classList.toggle("on"); }
+    var hidden = document.getElementById("rememberInput");
+    if (hidden) { hidden.value = sw && sw.classList.contains("on") ? "1" : "0"; }
+  };
+
   /* ── إضافة سريعة ── */
   window.tfQuickAdd = function (mode) {
     $$("[data-qa-mode]").forEach(function (el) {

@@ -92,8 +92,8 @@ pub fn svg_flow_chart(points: std.Vec<FlowPoint>) -> str {
         let yis: str = f2(yi)
         let yes: str = f2(ye)
         let plbl: str = esc(p.label)
-        out.push("<circle cx=\"$xs\" cy=\"$yes\" r=\"7\" fill=\"transparent\" data-tip=\"$plbl<br>مصروف: $tip_e د.م.\"/>")
-        out.push("<circle cx=\"$xs\" cy=\"$yis\" r=\"7\" fill=\"transparent\" data-tip=\"$plbl<br>مدخول: $tip_i د.م.\"/>")
+        out.push("<circle cx=\"$xs\" cy=\"$yes\" r=\"7\" fill=\"transparent\" data-tip=\"$plbl<br>مصروف: $tip_e MAD\"/>")
+        out.push("<circle cx=\"$xs\" cy=\"$yis\" r=\"7\" fill=\"transparent\" data-tip=\"$plbl<br>مدخول: $tip_i MAD\"/>")
         // تسميات كل بضع نقاط
         let show_lbl: bool = n <= 8 || i % ((n + 5) / 6) == 0
         if show_lbl {
@@ -153,7 +153,7 @@ pub fn svg_donut(segs: std.Vec<DonutSeg>) -> str {
         let y2s: str = f2(y2)
         let slbl: str = esc(s.label)
         let scolor: str = s.color
-        out.push("<path d=\"M $c $c L $x1s $y1s A $r $r 0 $large 1 $x2s $y2s Z\" fill=\"$scolor\" opacity=\"0.92\" data-tip=\"$slbl: $amount د.م. ($pct_lbl)\"/>")
+        out.push("<path d=\"M $c $c L $x1s $y1s A $r $r 0 $large 1 $x2s $y2s Z\" fill=\"$scolor\" opacity=\"0.92\" data-tip=\"$slbl: $amount MAD ($pct_lbl)\"/>")
         a0 = a1
     }
     let hole: f64 = 52.0
@@ -203,7 +203,7 @@ pub fn svg_ranked_bars(items: std.Vec<BarItem>) -> str {
         let itcolor: str = it.color
         out.push("<text x=\"6\" y=\"$ty\" fill=\"var(--t2)\" font-size=\"12\">$itlbl</text>")
         out.push("<rect x=\"90\" y=\"$ys\" width=\"$track_w\" height=\"22\" rx=\"5\" fill=\"var(--card2)\"/>")
-        out.push("<rect x=\"$bar_x\" y=\"$ys\" width=\"$bws\" height=\"22\" rx=\"5\" fill=\"$itcolor\" data-tip=\"$itlbl: $amount د.م.\"/>")
+        out.push("<rect x=\"$bar_x\" y=\"$ys\" width=\"$bws\" height=\"22\" rx=\"5\" fill=\"$itcolor\" data-tip=\"$itlbl: $amount MAD\"/>")
         out.push("<text x=\"$amtx\" y=\"$ty\" fill=\"var(--t3)\" font-size=\"11\" font-family=\"Share Tech Mono, monospace\">$amount</text>")
     }
     out.push("</svg>")
@@ -245,7 +245,7 @@ pub fn svg_heatmap(cells: std.Vec<(str, i64)>) -> str {
         let ys: str = f2(y)
         let ops: str = f2(op)
         let dlbl: str = esc(c.0)
-        out.push("<rect class=\"heat-cell\" x=\"$xs\" y=\"$ys\" width=\"$cell\" height=\"$cell\" fill=\"var(--green)\" opacity=\"$ops\" data-tip=\"$dlbl: $amount د.م.\"/>")
+        out.push("<rect class=\"heat-cell\" x=\"$xs\" y=\"$ys\" width=\"$cell\" height=\"$cell\" fill=\"var(--green)\" opacity=\"$ops\" data-tip=\"$dlbl: $amount MAD\"/>")
     }
     out.push("</svg>")
     out

@@ -985,7 +985,7 @@ fn exec_create_transaction(user: UserInfo, payload: std.json.Value) -> ActionOut
     // الرصيد الجديد
     let new_balance: i64 = sql.scalar<i64>("SELECT balance_cents FROM accounts WHERE id = ?", [sql.int(account_id)])?
     let bal_txt: str = fmt_mad(new_balance)
-    ActionOutcome { ok: true, message: "تم إنشاء المعاملة بنجاح. الرصيد الجديد لـ «${account.name}»: $bal_txt د.م." }
+    ActionOutcome { ok: true, message: "تم إنشاء المعاملة بنجاح. الرصيد الجديد لـ «${account.name}»: $bal_txt MAD" }
 }
 
 /// إنشاء تصنيف — مثل executeCreateCategory.
@@ -1030,7 +1030,7 @@ fn exec_create_budget(user: UserInfo, payload: std.json.Value) -> ActionOutcome 
     let stamp: str = now_stamp()
     let _ = sql.exec("INSERT INTO budgets(uuid, user_id, category_id, amount_cents, period, rollover_enabled, warn_pct, critical_pct, is_active, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)", [sql.text(uuid_v4()?), sql.int(user.id), cat_param, sql.int(amount), sql.text(period_v), sql.int(rollover), sql.int(warn_v), sql.int(critical_v), sql.text(stamp), sql.text(stamp)])?
     let amount_txt: str = fmt_mad(amount)
-    ActionOutcome { ok: true, message: "تم إنشاء الميزانية بنجاح: $amount_txt د.م. / $period_v" }
+    ActionOutcome { ok: true, message: "تم إنشاء الميزانية بنجاح: $amount_txt MAD / $period_v" }
 }
 
 /// إنشاء التزام متكرر — مثل executeCreateRecurringRule عبر خدمة الأصل.

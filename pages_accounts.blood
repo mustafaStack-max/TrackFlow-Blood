@@ -44,7 +44,7 @@ fn build_accounts_page(rows: std.Vec<AccountRow>, total_cents: i64, active_count
     let total_txt: str = fmt_mad(total_cents)
     let plus_ic: str = icon("plus")
     let s: str = page_head("الحسابات", "جميع حساباتك وأرصدتها الحالية", "<button class=\"btn btn-primary\" data-open=\"accModal\">$plus_ic حساب جديد</button>")
-    s.push("<div class=\"grid g3\" style=\"margin-bottom:20px\">\n<div class=\"card\"><div class=\"kpi-lbl\">إجمالي الأرصدة</div><div class=\"kpi-val amount priv\">$total_txt</div><div class=\"kpi-lbl\">د.م.</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">حسابات نشطة</div><div class=\"kpi-val\">$active_count</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">إجمالي الحسابات</div><div class=\"kpi-val\">${rows.len()}</div></div>\n</div>\n")
+    s.push("<div class=\"grid g3\" style=\"margin-bottom:20px\">\n<div class=\"card\"><div class=\"kpi-lbl\">إجمالي الأرصدة</div><div class=\"kpi-val amount priv\">$total_txt</div><div class=\"kpi-lbl\">MAD</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">حسابات نشطة</div><div class=\"kpi-val\">$active_count</div></div>\n<div class=\"card\"><div class=\"kpi-lbl\">إجمالي الحسابات</div><div class=\"kpi-val\">${rows.len()}</div></div>\n</div>\n")
     if rows.len() == 0 {
         let emp: str = empty_state("🏦", "لا حسابات بعد — أضف أول حساب لتبدأ التتبع")
         s.push("<div class=\"card\">$emp</div>")
