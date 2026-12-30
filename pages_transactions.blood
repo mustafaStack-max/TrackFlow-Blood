@@ -17,10 +17,13 @@ pub struct TxRow {
     pub transaction_date: str,
     pub payment_method: str,
     pub notes: str,
+    pub receipt_url: str,
+    pub location: str,
+    pub tags: str,
 }
 
 pub fn tx_by_id(user_id: i64, id: i64) -> Option<TxRow> needs { sql.Db } fails { sql.Error } {
-    sql.query_opt<TxRow>("SELECT id, uuid, category_id, account_id, type, COALESCE(description, '') AS description, amount_cents, transaction_date, payment_method, COALESCE(notes, '') AS notes FROM transactions WHERE id = ? AND user_id = ? AND deleted_at IS NULL", [sql.int(id), sql.int(user_id)])?
+    sql.query_opt<TxRow>("SELECT id, uuid, category_id, account_id, type, COALESCE(description, '') AS description, amount_cents, transaction_date, payment_method, COALESCE(notes, '') AS notes, COALESCE(receipt_url, '') AS receipt_url, COALESCE(location, '') AS location, COALESCE(tags, '[]') AS tags FROM transactions WHERE id = ? AND user_id = ? AND deleted_at IS NULL", [sql.int(id), sql.int(user_id)])?
 }
 
 /// صفحة المعاملات مع الفلاتر والترقيم وشريط الإحصاءات.
@@ -246,6 +249,21 @@ pub fn tx_form_modal(modal_id: str, title: str, action: str, existing: Option<Tx
         .Some(r) => (esc(r.description), r.type.clone(), fmt_mad(r.amount_cents), r.transaction_date.clone(), r.payment_method.clone(), esc(r.notes))
         .None => ("", "expense", "", "", "cash", "")
     }
+    let receipt_url: str = match existing {
+        .Some(r) => esc(r.receipt_url)
+        .None => ""
+    }
+    let location: str = match existing {
+        .Some(r) => esc(r.location)
+        .None => ""
+    }
+    let tags_val: str = match existing {
+        .Some(r) => tags_to_input(r.tags)
+        .None => ""
+    }
+    let LINK_IC: str = "<svg width=\"13\" height=\"13\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M8 12l4-4M7 10l-2 2a2.8 2.8 0 0 0 4 4l2-2M13 10l2-2a2.8 2.8 0 0 0-4-4l-2 2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+    let PIN_IC: str = "<svg width=\"13\" height=\"13\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M10 18s-6-5.5-6-9.5a6 6 0 0 1 12 0C16 12.5 10 18 10 18z\" stroke-linejoin=\"round\"/><circle cx=\"10\" cy=\"8.5\" r=\"2\"/></svg>"
+    let TAG_IC: str = "<svg width=\"13\" height=\"13\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M2 2h8l8 8-8 8-8-8V2z\" stroke-linejoin=\"round\"/><circle cx=\"6.5\" cy=\"6.5\" r=\"1.2\" fill=\"currentColor\" stroke=\"none\"/></svg>"
     // datetime-local: "2026-12-31 14:30" من "2026-12-31 14:30:00" أو تاريخ صِرف
     let dt_value: str = if date.len() >= 16 {
         date[0..16].clone()
@@ -307,7 +325,7 @@ pub fn tx_form_modal(modal_id: str, title: str, action: str, existing: Option<Tx
     let inc_on: str = if tx_type == "income" { " on" } else { "" }
     let amt_color: str = if tx_type == "income" { "var(--green)" } else { "var(--red)" }
     let csrf_input: str = if csrf.len() > 0 { "<input type=\"hidden\" name=\"_token\" value=\"$csrf\">" } else { "" }
-    "<div class=\"overlay\" id=\"$modal_id\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>$title</h3><button class=\"x-btn\" onclick=\"tfClose('$modal_id')\">✕</button></div>\n<form method=\"POST\" action=\"$action\">\n$csrf_input\n<div class=\"tx-type-toggle\">\n<button type=\"button\" class=\"tt-btn$exp_on\" data-tt=\"expense\" onclick=\"tfTxType(this,'expense')\">مصروف</button>\n<button type=\"button\" class=\"tt-btn$inc_on\" data-tt=\"income\" onclick=\"tfTxType(this,'income')\">دخل</button>\n</div>\n<input type=\"hidden\" name=\"type\" value=\"$tx_type\">\n<div class=\"form-grid\">\n<div class=\"field\"><label>// الفئة</label><select name=\"category_id\">$cat_sel</select></div>\n<div class=\"field\"><label>// الحساب</label><select name=\"account_id\" required>$acc_sel</select></div>\n</div>\n<div class=\"field\"><label>// المبلغ (MAD)</label><input name=\"amount\" value=\"$amount\" placeholder=\"0.00\" inputmode=\"decimal\" required style=\"font-family:'Share Tech Mono',monospace;color:$amt_color\"></div>\n<div class=\"field\"><label>// الوصف</label><input name=\"description\" value=\"$desc\" placeholder=\"مثال: تسوق أسبوعي...\"></div>\n<div class=\"form-grid\">\n<div class=\"field\"><label>// التاريخ والوقت</label><input type=\"datetime-local\" name=\"transaction_date\" value=\"$dt_value\" required style=\"font-family:'Share Tech Mono',monospace\"></div>\n<div class=\"field\"><label>// طريقة الدفع</label><select name=\"payment_method\">$pay_sel</select></div>\n</div>\n<button type=\"button\" class=\"tx-more\" onclick=\"tfToggleMore(this)\">\n<span style=\"display:flex;align-items:center;gap:8px\"><svg width=\"13\" height=\"13\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\"><path d=\"M3 6h14M3 10h14M3 14h14\" stroke-linecap=\"round\"/><circle cx=\"8\" cy=\"6\" r=\"1.8\"/><circle cx=\"13\" cy=\"10\" r=\"1.8\"/><circle cx=\"6\" cy=\"14\" r=\"1.8\"/></svg>خيارات إضافية</span>\n<svg class=\"chev\" width=\"12\" height=\"12\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M5 8l5 5 5-5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>\n</button>\n<div class=\"tx-extra\" style=\"display:none\">\n<div class=\"tx-extra-in\">\n<div class=\"mono\" style=\"font-size:.58rem;letter-spacing:2px;color:var(--t4)\">// حقول اختيارية — تُحفظ مع العملية</div>\n<div class=\"field\"><label>ملاحظات</label><textarea name=\"notes\" rows=\"2\" placeholder=\"مثال: تفاصيل إضافية عن العملية...\">$notes</textarea></div>\n<div class=\"field\"><label>وسوم</label><input name=\"tags\" placeholder=\"افصل بفاصلة: عمل، ضروري\"></div>\n</div>\n</div>\n<button class=\"btn-term\" type=\"submit\" style=\"margin-top:12px\">// حفظ العملية //</button>\n</form></div></div>"
+    "<div class=\"overlay\" id=\"$modal_id\" style=\"display:none\"><div class=\"modal\"><div class=\"modal-h\"><h3>$title</h3><button class=\"x-btn\" onclick=\"tfClose('$modal_id')\">✕</button></div>\n<form method=\"POST\" action=\"$action\">\n$csrf_input\n<div class=\"tx-type-toggle\">\n<button type=\"button\" class=\"tt-btn$exp_on\" data-tt=\"expense\" onclick=\"tfTxType(this,'expense')\">مصروف</button>\n<button type=\"button\" class=\"tt-btn$inc_on\" data-tt=\"income\" onclick=\"tfTxType(this,'income')\">دخل</button>\n</div>\n<input type=\"hidden\" name=\"type\" value=\"$tx_type\">\n<div class=\"form-grid\">\n<div class=\"field\"><label>// الفئة</label><select name=\"category_id\">$cat_sel</select></div>\n<div class=\"field\"><label>// الحساب</label><select name=\"account_id\" required>$acc_sel</select></div>\n</div>\n<div class=\"field\"><label>// المبلغ (MAD)</label><input name=\"amount\" value=\"$amount\" placeholder=\"0.00\" inputmode=\"decimal\" required style=\"font-family:'Share Tech Mono',monospace;color:$amt_color\"></div>\n<div class=\"field\"><label>// الوصف</label><input name=\"description\" value=\"$desc\" placeholder=\"مثال: تسوق أسبوعي...\"></div>\n<div class=\"form-grid\">\n<div class=\"field\"><label>// التاريخ والوقت</label><input type=\"datetime-local\" name=\"transaction_date\" value=\"$dt_value\" required style=\"font-family:'Share Tech Mono',monospace\"></div>\n<div class=\"field\"><label>// طريقة الدفع</label><select name=\"payment_method\">$pay_sel</select></div>\n</div>\n<button type=\"button\" class=\"tx-more\" onclick=\"tfToggleMore(this)\">\n<span style=\"display:flex;align-items:center;gap:8px\"><svg width=\"13\" height=\"13\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\"><path d=\"M3 6h14M3 10h14M3 14h14\" stroke-linecap=\"round\"/><circle cx=\"8\" cy=\"6\" r=\"1.8\"/><circle cx=\"13\" cy=\"10\" r=\"1.8\"/><circle cx=\"6\" cy=\"14\" r=\"1.8\"/></svg>خيارات إضافية</span>\n<svg class=\"chev\" width=\"12\" height=\"12\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M5 8l5 5 5-5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>\n</button>\n<div class=\"tx-extra\" style=\"display:none\">\n<div class=\"tx-extra-in\">\n<div class=\"mono\" style=\"font-size:.58rem;letter-spacing:2px;color:var(--t4)\">// حقول اختيارية — تُحفظ مع العملية</div>\n<div class=\"field\"><label>ملاحظات</label><textarea name=\"notes\" rows=\"2\" placeholder=\"مثال: تفاصيل إضافية عن العملية...\">$notes</textarea></div>\n<div class=\"field\"><label><span class=\"x-ic\">$LINK_IC</span> رابط الفاتورة</label><input type=\"url\" name=\"receipt_url\" value=\"$receipt_url\" dir=\"ltr\" placeholder=\"https://...\" style=\"font-family:'Share Tech Mono',monospace;text-align:start\"></div>\n<div class=\"form-grid\">\n<div class=\"field\"><label><span class=\"x-ic\">$PIN_IC</span> الموقع</label><input type=\"text\" name=\"location\" value=\"$location\" placeholder=\"مثال: سوق الأحد، أكادير\"></div>\n<div class=\"field\"><label><span class=\"x-ic\">$TAG_IC</span> وسوم</label><input name=\"tags\" value=\"$tags_val\" placeholder=\"افصل بفاصلة: عمل، ضروري\"></div>\n</div>\n</div>\n</div>\n<button class=\"btn-term\" type=\"submit\" style=\"margin-top:12px\">// حفظ العملية //</button>\n</form></div></div>"
 }
 
 fn tx_edit_modal(r: TxListRow, cats: std.Vec<CategoryRow>, accs: std.Vec<AccountRow>, csrf: str) -> str needs { sql.Db } fails { sql.Error } {
@@ -322,10 +340,33 @@ fn tx_edit_modal(r: TxListRow, cats: std.Vec<CategoryRow>, accs: std.Vec<Account
 
 pub fn tx_full(id: i64) -> Option<TxRow> needs { sql.Db } fails { sql.Error } {
     // بسيط: يُستدعى بمعرف داخل صف المستخدم بعد التحقق
-    sql.query_opt<TxRow>("SELECT id, uuid, category_id, account_id, type, COALESCE(description, '') AS description, amount_cents, transaction_date, payment_method, COALESCE(notes, '') AS notes FROM transactions WHERE id = ? AND deleted_at IS NULL", [sql.int(id)])?
+    sql.query_opt<TxRow>("SELECT id, uuid, category_id, account_id, type, COALESCE(description, '') AS description, amount_cents, transaction_date, payment_method, COALESCE(notes, '') AS notes, COALESCE(receipt_url, '') AS receipt_url, COALESCE(location, '') AS location, COALESCE(tags, '[]') AS tags FROM transactions WHERE id = ? AND deleted_at IS NULL", [sql.int(id)])?
 }
 
 /// تحويل الوسوم النصية إلى مصفوفة JSON (فاصلة لاتينية أو عربية).
+/// مصفوفة وسوم JSON → نص مفصول بفواصل لمربع الإدخال.
+fn tags_to_input(raw: str) -> str {
+    let v: std.json.Value = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return "".clone() }
+    let out: str = ""
+    let n: u64 = v.len()
+    for i in 0..n {
+        match v.at_view(i) {
+            .Some(item) => {
+                let t: str = jv_get_str(item, "")
+                if t.len() == 0 {
+                    continue
+                }
+                if out.len() > 0 {
+                    out.push(", ")
+                }
+                out.push(t)
+            }
+            .None => ()
+        }
+    }
+    out
+}
+
 fn tags_to_json(raw: str) -> str {
     let cleaned: str = raw.trim().replace("،", ",")
     let out: str = "["
@@ -410,12 +451,13 @@ pub fn handle_tx_store(req: http.Request, ctx: Ctx) -> http.Response needs { sql
     let tags_json: str = tags_to_json(form_str(pairs, "tags"))
     let stamp: str = now_stamp()
     let _ = sql.exec(
-        "INSERT INTO transactions(uuid, user_id, category_id, account_id, type, description, amount_cents, currency, transaction_date, notes, payment_method, tags, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, 'MAD', ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO transactions(uuid, user_id, category_id, account_id, type, description, amount_cents, currency, transaction_date, notes, receipt_url, location, payment_method, tags, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, 'MAD', ?, ?, ?, ?, ?, ?, ?, ?)",
         [
             sql.text(uuid_v4()?), sql.int(user.id),
             match category_id { .Some(c) => sql.int(c), .None => sql.null() },
             sql.int(account_id), sql.text(tx_type), sql.text(form_str(pairs, "description")), sql.int(amount),
-            sql.text(date), sql.text(form_str(pairs, "notes")), sql.text(form_str(pairs, "payment_method")),
+            sql.text(date), sql.text(form_str(pairs, "notes")), sql.text(form_str(pairs, "receipt_url")), sql.text(form_str(pairs, "location")),
+            sql.text(form_str(pairs, "payment_method")),
             sql.text(tags_json), sql.text(stamp), sql.text(stamp),
         ],
     )?
@@ -462,11 +504,11 @@ pub fn handle_tx_update(req: http.Request, ctx: Ctx) -> http.Response needs { sq
     let stamp: str = now_stamp()
     let tags_json: str = tags_to_json(form_str(pairs, "tags"))
     let _ = sql.exec(
-        "UPDATE transactions SET category_id = ?, account_id = ?, type = ?, description = ?, amount_cents = ?, transaction_date = ?, notes = ?, payment_method = ?, tags = ?, updated_at = ? WHERE id = ?",
+        "UPDATE transactions SET category_id = ?, account_id = ?, type = ?, description = ?, amount_cents = ?, transaction_date = ?, notes = ?, receipt_url = ?, location = ?, payment_method = ?, tags = ?, updated_at = ? WHERE id = ?",
         [
             match category_id { .Some(c) => sql.int(c), .None => sql.null() },
             sql.int(account_id), sql.text(tx_type), sql.text(form_str(pairs, "description")), sql.int(amount),
-            sql.text(normalize_stamp(form_str(pairs, "transaction_date"))), sql.text(form_str(pairs, "notes")), sql.text(form_str(pairs, "payment_method")),
+            sql.text(normalize_stamp(form_str(pairs, "transaction_date"))), sql.text(form_str(pairs, "notes")), sql.text(form_str(pairs, "receipt_url")), sql.text(form_str(pairs, "location")), sql.text(form_str(pairs, "payment_method")),
             sql.text(tags_json), sql.text(stamp), sql.int(id),
         ],
     )?
