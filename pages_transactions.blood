@@ -203,6 +203,7 @@ fn build_transactions_page(user_id: i64, rows: std.Vec<TxListRow>, cats: std.Vec
             }
             let row_num: i64 = ((page - 1) * 12).to_i64() + i.to_i64() + 1
             let desc: str = if r.description.len() > 0 { esc(r.description) } else { "—" }
+            let del_subject: str = if r.description.len() > 0 { esc(r.description) } else { "معاملة بلا وصف" }
             let pay_lbl: str = payment_method_label(r.payment_method)
             let (type_lbl, type_color, sign, amount_cls): (str, str, str, str) = if r.type == "income" {
                 ("دخل", "var(--green)", "+", "pos")
@@ -216,7 +217,7 @@ fn build_transactions_page(user_id: i64, rows: std.Vec<TxListRow>, cats: std.Vec
             let tx_date: str = fmt_dmy(r.transaction_date)
             let tx_time: str = fmt_hm(r.transaction_date)
             let rid: str = "${r.id}"
-            s.push("<tr><td class=\"mono\" style=\"color:var(--t4)\">$row_num</td><td>$desc</td><td class=\"mono\" style=\"color:$type_color;font-weight:600\">$type_lbl</td><td><span class=\"cat-chip\" style=\"color:$cat_color;border-color:color-mix(in srgb,$cat_color 27%,transparent);background:color-mix(in srgb,$cat_color 8%,transparent)\">$cat_name</span></td><td class=\"mono\" style=\"color:var(--cyan)\">$acc_name</td><td class=\"mono\" style=\"color:var(--t3);font-size:.72rem\">$pay_lbl</td><td class=\"mono\" style=\"color:var(--t3);font-size:.7rem\" dir=\"ltr\">$tx_date $tx_time</td><td class=\"amount $amount_cls priv\">$sign$amount_txt</td><td style=\"white-space:nowrap\"><div style=\"display:flex;gap:6px\"><button class=\"icon-btn\" data-open=\"txEdit$rid\" title=\"تعديل\">$gear_ic</button><form method=\"POST\" action=\"/transactions/$rid/delete\" data-confirm=\"هل تريد حذف هذه المعاملة؟\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"icon-btn del\" type=\"submit\" title=\"حذف\">$del_ic</button></form></div></td></tr>\n")
+            s.push("<tr><td class=\"mono\" style=\"color:var(--t4)\">$row_num</td><td>$desc</td><td class=\"mono\" style=\"color:$type_color;font-weight:600\">$type_lbl</td><td><span class=\"cat-chip\" style=\"color:$cat_color;border-color:color-mix(in srgb,$cat_color 27%,transparent);background:color-mix(in srgb,$cat_color 8%,transparent)\">$cat_name</span></td><td class=\"mono\" style=\"color:var(--cyan)\">$acc_name</td><td class=\"mono\" style=\"color:var(--t3);font-size:.72rem\">$pay_lbl</td><td class=\"mono\" style=\"color:var(--t3);font-size:.7rem\" dir=\"ltr\">$tx_date $tx_time</td><td class=\"amount $amount_cls priv\">$sign$amount_txt</td><td style=\"white-space:nowrap\"><div style=\"display:flex;gap:6px\"><button class=\"icon-btn\" data-open=\"txEdit$rid\" title=\"تعديل\">$gear_ic</button><form method=\"POST\" action=\"/transactions/$rid/delete\" data-confirm=\"هل تريد حذف هذه المعاملة؟\" data-cmsg=\"هل تريد حذف هذه المعاملة؟\" data-csubject=\"$del_subject\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"icon-btn del\" type=\"submit\" title=\"حذف\">$del_ic</button></form></div></td></tr>\n")
             let modal: str = tx_edit_modal(r, cats, accs, csrf)?
             s.push(modal)
         }

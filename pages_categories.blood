@@ -113,7 +113,7 @@ fn build_categories_page(rows: std.Vec<CategoryRow>, user_id: i64, search: str, 
                 ""
             }
             let del_btn: str = if r.is_system == 0 {
-                "<form method=\"POST\" action=\"/categories/${r.id}/delete\" data-confirm=\"حذف التصنيف؟ ستصبح معاملاته «غير مصنفة».\" style=\"margin-top:8px\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-danger btn-sm\" type=\"submit\">حذف</button></form>"
+                "<form method=\"POST\" action=\"/categories/${r.id}/delete\" data-confirm=\"حذف التصنيف؟ ستصبح معاملاته «غير مصنفة».\" data-cmsg=\"هل تريد حذف التصنيف:\" data-csubject=\"${esc(r.name)}\" data-cscolor=\"${r.color_hex}\" data-cwarn=\"هذا الإجراء لا يمكن التراجع عنه. العمليات المرتبطة بهذا التصنيف ستبقى لكنها لن تظهر تحت أي فئة.\" style=\"margin-top:8px\"><input type=\"hidden\" name=\"_token\" value=\"$csrf\"><button class=\"btn btn-danger btn-sm\" type=\"submit\">حذف</button></form>"
             } else {
                 ""
             }

@@ -92,11 +92,44 @@ pub const APP_JS: str = r###"(function () {
     setTimeout(function () { if (tc && tc.parentNode) { tc.remove(); } }, dur);
   });
 
-  /* ── تأكيد الحذف ── */
+  /* ── تأكيد الحذف — مودال موحّد بدل window.confirm ── */
+  var pendingConfirmForm = null;
   document.addEventListener("submit", function (e) {
     var f = e.target;
-    if (f.hasAttribute("data-confirm") && !window.confirm(f.getAttribute("data-confirm"))) {
-      e.preventDefault();
+    if (!f.hasAttribute || !f.hasAttribute("data-confirm")) { return; }
+    e.preventDefault();
+    pendingConfirmForm = f;
+    var m = $("#confirmModal");
+    if (!m) { return; }
+    var msg = $("#confirmMsg"), subj = $("#confirmSubject"), sub2 = $("#confirmSub2"), warn = $("#confirmWarn"), ok = $("#confirmOk");
+    if (msg) { msg.textContent = f.getAttribute("data-cmsg") || f.getAttribute("data-confirm"); }
+    if (subj) {
+      subj.textContent = f.getAttribute("data-csubject") || "";
+      subj.style.color = f.getAttribute("data-cscolor") || "var(--t1)";
+      subj.style.display = f.getAttribute("data-csubject") ? "block" : "none";
+    }
+    if (sub2) {
+      sub2.textContent = f.getAttribute("data-csub2") || "";
+      sub2.style.display = f.getAttribute("data-csub2") ? "block" : "none";
+    }
+    if (warn) { warn.textContent = f.getAttribute("data-cwarn") || "هذا الإجراء لا يمكن التراجع عنه."; }
+    if (ok) { ok.textContent = f.getAttribute("data-cbtn") || "حذف نهائي"; }
+    m.style.display = "flex";
+  });
+  document.addEventListener("click", function (e) {
+    var cancel = e.target.closest && e.target.closest("#confirmCancel");
+    var ok = e.target.closest && e.target.closest("#confirmOk");
+    var back = e.target.id === "confirmModal";
+    if (cancel || back) {
+      var m0 = $("#confirmModal");
+      if (m0) { m0.style.display = "none"; }
+      pendingConfirmForm = null;
+    }
+    if (ok && pendingConfirmForm) {
+      var f = pendingConfirmForm;
+      pendingConfirmForm = null;
+      f.removeAttribute("data-confirm");
+      f.submit();
     }
   });
 
