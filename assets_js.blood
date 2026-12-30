@@ -284,6 +284,14 @@ pub const APP_JS: str = r###"(function () {
     if (w) { w.style.display = "none"; }
     document.body.style.overflow = "";
   };
+  window.tfFlowView = function (kind) {
+    var acc = $("#flowAccounts"), snk = $("#flowSankey");
+    var ab = $("#flowAccBtn"), sb = $("#flowSankeyBtn");
+    if (acc) { acc.style.display = kind === "accounts" ? "block" : "none"; }
+    if (snk) { snk.style.display = kind === "sankey" ? "block" : "none"; }
+    if (ab) { ab.className = "range-btn" + (kind === "accounts" ? " on" : ""); }
+    if (sb) { sb.className = "range-btn" + (kind === "sankey" ? " on" : ""); }
+  };
   window.tfDrill = function (kind, id, name, color) {
     var wrap = $("#drillDrawer");
     if (!wrap) { return; }

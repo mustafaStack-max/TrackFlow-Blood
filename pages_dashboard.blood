@@ -121,12 +121,16 @@ fn build_dashboard(user: UserInfo, stats: NavStats) -> str
     }
     legend.push("</div>")
     s.push("<div class=\"grid g2\" style=\"margin-bottom:20px\">\n<div class=\"card\"><div class=\"card-h\"><div class=\"card-t\">مقارنة الفئات</div><span class=\"panel-badge\">$m_label</span></div>$bars_html</div>\n<div class=\"card\"><div class=\"card-h\"><div class=\"card-t\">التصنيفات</div><span class=\"panel-badge\">$m_label</span></div><div style=\"display:flex;justify-content:center\">$donut_svg</div>$legend</div>\n</div>\n")
-    // خريطة حرارة الإنفاق (سلّمان رباعيان)
+    // الحسابات وتدفق الأموال + خريطة الحرارة (FlowAndHeatmapSection)
+    let account_bars: std.Vec<AccountBar> = account_bar_data(uid, m_start, m_end)?
+    let acc_chart: str = account_bar_chart_html(account_bars)
+    let (sankey_nodes, sankey_links): (std.Vec<SankeyNode>, std.Vec<SankeyLink>) = sankey_data(uid, m_start, m_end)?
+    let sankey_svg: str = sankey_svg_html(sankey_nodes, sankey_links)
     let heat_cells: std.Vec<HeatCell> = heatmap_data(uid, 182)?
     let today: str = today_iso()
     let heat_html: str = heatmap_html(heat_cells, "آخر 6 أشهر", today)
     let fire_ic: str = icon("fire")
-    s.push("<div class=\"card chart-card\" style=\"margin-bottom:20px\"><div class=\"card-h\"><div class=\"card-t\">$fire_ic خريطة حرارة الإنفاق</div><span class=\"panel-badge\">آخر 6 أشهر</span></div>$heat_html</div>\n")
+    s.push("<div class=\"fh-grid\" style=\"margin-bottom:20px\">\n<div class=\"card\"><div class=\"card-h\"><div class=\"card-t\">الحسابات وتدفق الأموال</div><div style=\"display:flex;gap:6px\"><button type=\"button\" class=\"range-btn on\" id=\"flowAccBtn\" onclick=\"tfFlowView('accounts')\">حسب الحساب</button><button type=\"button\" class=\"range-btn\" id=\"flowSankeyBtn\" onclick=\"tfFlowView('sankey')\">فين مشات الفلوس</button></div></div>\n<div id=\"flowAccounts\">$acc_chart</div>\n<div id=\"flowSankey\" style=\"display:none\">$sankey_svg</div>\n</div>\n<div class=\"card\"><div class=\"card-h\"><div class=\"card-t\">$fire_ic خريطة حرارة الإنفاق</div><span class=\"panel-badge\">آخر 6 أشهر</span></div>$heat_html</div>\n</div>\n")
     // آخر العمليات (7 أعمدة، 10 صفوف، مع التحويلات)
     s.push(recent_transactions_table(uid, 10, m_label)?)
     // درج Drilldown
@@ -505,4 +509,373 @@ fn cents_json(c: i64) -> str {
     let f1: i64 = frac % 10
     let sign: str = if neg { "-" } else { "" }
     "$sign$whole.$f10$f1"
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// الحسابات وتدفق الأموال (FlowAndHeatmapSection) — أعمدة الحسابات وخريطة التدفق.
+// ─────────────────────────────────────────────────────────────────────────────
+
+pub struct AccountBar {
+    pub id: i64,
+    pub name: str,
+    pub color: str,
+    pub income_cents: i64,
+    pub expense_cents: i64,
+}
+
+@derive(sql.Row)
+struct AccAggRow {
+    id: i64,
+    name: str,
+    color_hex: str,
+    income_cents: i64,
+    expense_cents: i64,
+}
+
+@derive(sql.Row)
+struct FlowRow {
+    src: str,
+    dst: str,
+    color: str,
+    cents: i64,
+}
+
+/// بيانات أعمدة الحسابات: دخل/مصروف كل حساب ضمن الفترة.
+fn account_bar_data(uid: i64, start: str, end: str) -> std.Vec<AccountBar> needs { sql.Db } fails { sql.Error } {
+    let rows: std.Vec<AccAggRow> = sql.query_as<AccAggRow>(
+        "SELECT a.id AS id, a.name AS name, COALESCE(a.color_hex, '#00d4ff') AS color_hex, COALESCE(SUM(CASE WHEN t.type = 'income' THEN t.amount_cents ELSE 0 END), 0) AS income_cents, COALESCE(SUM(CASE WHEN t.type = 'expense' THEN t.amount_cents ELSE 0 END), 0) AS expense_cents FROM accounts a JOIN transactions t ON t.account_id = a.id WHERE t.user_id = ? AND t.deleted_at IS NULL AND t.transaction_date >= ? AND t.transaction_date <= ? GROUP BY a.id ORDER BY a.id",
+        [sql.int(uid), sql.text(start), sql.text(end)],
+    )?
+    let out: std.Vec<AccountBar> = std.Vec.new()
+    for i in 0..rows.len() {
+        let r: AccAggRow = rows.get(i) ?? AccAggRow { id: 0, name: "", color_hex: "", income_cents: 0, expense_cents: 0 }
+        if r.income_cents > 0 || r.expense_cents > 0 {
+            out.push(AccountBar { id: r.id, name: r.name.clone(), color: r.color_hex.clone(), income_cents: r.income_cents, expense_cents: r.expense_cents })
+        }
+    }
+    out
+}
+
+/// أعمدة الحسابات (AccountBarChart): عمودا دخل/مصروف لكل حساب.
+fn account_bar_chart_html(bars: std.Vec<AccountBar>) -> str {
+    if bars.len() == 0 {
+        return "<div class=\"mono empty-line\">// لا توجد حركة على الحسابات في هذه الفترة //</div>"
+    }
+    let w: f64 = 640.0
+    let h: f64 = 300.0
+    let pad_l: f64 = 48.0
+    let pad_b: f64 = 34.0
+    let pad_t: f64 = 10.0
+    let plot_h: f64 = h - pad_t - pad_b
+    let n: f64 = bars.len().to_f64()
+    let group_w: f64 = (w - pad_l - 8.0) / n
+    let half_w: f64 = group_w / 2.4
+    let bar_w: f64 = if half_w < 28.0 { half_w } else { 28.0 }
+    let max_v: i64 = 1
+    for i in 0..bars.len() {
+        let b: AccountBar = bars.get(i) ?? AccountBar { id: 0, name: "", color: "", income_cents: 0, expense_cents: 0 }
+        if b.income_cents > max_v {
+            max_v = b.income_cents
+        }
+        if b.expense_cents > max_v {
+            max_v = b.expense_cents
+        }
+    }
+    let w_s: str = f2(w)
+    let h_s: str = f2(h)
+    let s: str = "<svg viewBox=\"0 0 $w_s $h_s\" style=\"width:100%;height:auto;display:block\">"
+    let gi: i64 = 0
+    while gi <= 4 {
+        let gy: f64 = pad_t + plot_h - plot_h * gi.to_f64() / 4.0
+        let grid_y: str = f2(gy)
+        s.push("<line x1=\"48\" y1=\"$grid_y\" x2=\"632\" y2=\"$grid_y\" stroke=\"var(--b)\" stroke-dasharray=\"3 3\" stroke-width=\"1\"/>")
+        let lbl_v: i64 = max_v * gi / 4 / 100
+        let lbl: str = "${lbl_v}"
+        s.push("<text x=\"44\" y=\"$grid_y\" fill=\"var(--t4)\" font-size=\"10\" text-anchor=\"end\" font-family=\"'Share Tech Mono',monospace\">$lbl</text>")
+        gi += 1
+    }
+    for i in 0..bars.len() {
+        let b: AccountBar = bars.get(i) ?? AccountBar { id: 0, name: "", color: "", income_cents: 0, expense_cents: 0 }
+        let cx: f64 = pad_l + group_w * i.to_f64() + group_w / 2.0
+        let ih: f64 = plot_h * b.income_cents.to_f64() / max_v.to_f64()
+        let eh: f64 = plot_h * b.expense_cents.to_f64() / max_v.to_f64()
+        let ix: f64 = cx - bar_w - 1.5
+        let ex: f64 = cx + 1.5
+        let iy: f64 = pad_t + plot_h - ih
+        let ey: f64 = pad_t + plot_h - eh
+        let ih_s: str = f2(ih)
+        let eh_s: str = f2(eh)
+        let ix_s: str = f2(ix)
+        let ex_s: str = f2(ex)
+        let iy_s: str = f2(iy)
+        let ey_s: str = f2(ey)
+        let bw_s: str = f2(bar_w)
+        let inc_t: str = fmt_mad(b.income_cents)
+        let exp_t: str = fmt_mad(b.expense_cents)
+        let net: i64 = b.income_cents - b.expense_cents
+        let net_t: str = fmt_mad(if net < 0 { -net } else { net })
+        let net_sign: str = if net >= 0 { "+" } else { "-" }
+        let name_esc: str = esc(b.name)
+        let tip: str = "$name_esc<br>دخل: $inc_t MAD<br>مصروف: $exp_t MAD<br>صافي: $net_sign$net_t MAD"
+        let bid: str = "${b.id}"
+        let lbl_x_s: str = f2(cx)
+        if bars.len() > 6 {
+            let ly_s: str = f2(pad_t + plot_h + 12.0)
+            s.push("<text x=\"$lbl_x_s\" y=\"$ly_s\" fill=\"var(--t4)\" font-size=\"10\" text-anchor=\"end\" transform=\"rotate(-20 $lbl_x_s $ly_s)\" font-family=\"'Share Tech Mono',monospace\">$name_esc</text>")
+        } else {
+            let ly_s: str = f2(pad_t + plot_h + 18.0)
+            s.push("<text x=\"$lbl_x_s\" y=\"$ly_s\" fill=\"var(--t4)\" font-size=\"10\" text-anchor=\"middle\" font-family=\"'Share Tech Mono',monospace\">$name_esc</text>")
+        }
+        s.push("<g style=\"cursor:pointer\" data-tip=\"$tip\" onclick=\"tfDrill('account','$bid','$name_esc')\">")
+        s.push("<rect x=\"$ix_s\" y=\"$iy_s\" width=\"$bw_s\" height=\"$ih_s\" fill=\"var(--green)\" opacity=\"0.85\"/>")
+        s.push("<rect x=\"$ex_s\" y=\"$ey_s\" width=\"$bw_s\" height=\"$eh_s\" fill=\"var(--red)\" opacity=\"0.85\"/>")
+        s.push("<rect x=\"$ix_s\" y=\"$iy_s\" width=\"$bw_s\" height=\"$ih_s\" fill=\"transparent\"/>")
+        s.push("</g>")
+    }
+    s.push("</svg>")
+    s.push("<div style=\"display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:16px;padding-top:8px;border-top:1px solid var(--b);margin-top:8px\"><span style=\"display:flex;align-items:center;gap:6px\"><span style=\"width:12px;height:12px;background:var(--green);opacity:.85;display:inline-block\"></span><span class=\"ar\" style=\"font-size:.7rem;color:var(--t3)\">دخل</span></span><span style=\"display:flex;align-items:center;gap:6px\"><span style=\"width:12px;height:12px;background:var(--red);opacity:.85;display:inline-block\"></span><span class=\"ar\" style=\"font-size:.7rem;color:var(--t3)\">مصروف</span></span></div>")
+    s
+}
+
+pub struct SankeyNode {
+    pub name: str,
+    pub color: str,
+    pub cents: i64,
+    pub col: i64,
+}
+
+pub struct SankeyLink {
+    pub source: str,
+    pub target: str,
+    pub cents: i64,
+    pub color: str,
+    pub src_col: i64,
+    pub dst_col: i64,
+}
+
+/// بيانات خريطة التدفق: الدخل ← الحسابات ← التصنيفات (SankeyService).
+fn sankey_data(uid: i64, start: str, end: str) -> (std.Vec<SankeyNode>, std.Vec<SankeyLink>) needs { sql.Db } fails { sql.Error } {
+    let inc_rows: std.Vec<FlowRow> = sql.query_as<FlowRow>(
+        "SELECT COALESCE(NULLIF(t.description, ''), 'مداخيل أخرى') AS src, a.name AS dst, COALESCE(a.color_hex, '#00d4ff') AS color, SUM(t.amount_cents) AS cents FROM transactions t JOIN accounts a ON t.account_id = a.id WHERE t.user_id = ? AND t.type = 'income' AND t.deleted_at IS NULL AND t.transaction_date >= ? AND t.transaction_date <= ? GROUP BY src, dst",
+        [sql.int(uid), sql.text(start), sql.text(end)],
+    )?
+    let exp_rows: std.Vec<FlowRow> = sql.query_as<FlowRow>(
+        "SELECT a.name AS src, COALESCE(c.name, 'غير مصنف') AS dst, COALESCE(c.color_hex, '#ff5c5c') AS color, SUM(t.amount_cents) AS cents FROM transactions t JOIN accounts a ON t.account_id = a.id LEFT JOIN categories c ON t.category_id = c.id WHERE t.user_id = ? AND t.type = 'expense' AND t.deleted_at IS NULL AND t.transaction_date >= ? AND t.transaction_date <= ? GROUP BY src, dst",
+        [sql.int(uid), sql.text(start), sql.text(end)],
+    )?
+    let nodes: std.Vec<SankeyNode> = std.Vec.new()
+    let links: std.Vec<SankeyLink> = std.Vec.new()
+    let vals: std.Map<str, i64> = std.Map.new()
+    let cols: std.Map<str, i64> = std.Map.new()
+    let colors: std.Map<str, str> = std.Map.new()
+    let order: std.Vec<str> = std.Vec.new()
+    let link_vals: std.Map<str, i64> = std.Map.new()
+    let link_colors: std.Map<str, str> = std.Map.new()
+    let link_cols: std.Map<str, str> = std.Map.new()
+    let link_order: std.Vec<str> = std.Vec.new()
+    let k0: str = "0:"
+    let k1: str = "1:"
+    let k2: str = "2:"
+    // روابط الدخل: المصدر (وصف) ← الحساب
+    for i in 0..inc_rows.len() {
+        let r: FlowRow = inc_rows.get(i) ?? FlowRow { src: "", dst: "", color: "", cents: 0 }
+        sankey_node(mut vals, mut cols, mut colors, mut order, "$k0${r.src}", r.src, 0, "#00e676", r.cents)
+        sankey_node(mut vals, mut cols, mut colors, mut order, "$k1${r.dst}", r.dst, 1, r.color, r.cents)
+        sankey_link(mut link_vals, mut link_colors, mut link_cols, mut link_order, "${r.src}→${r.dst}", r.src, r.dst, r.cents, "#00e676", 0, 1)
+    }
+    // روابط المصروف: الحساب ← التصنيف
+    for i in 0..exp_rows.len() {
+        let r: FlowRow = exp_rows.get(i) ?? FlowRow { src: "", dst: "", color: "", cents: 0 }
+        sankey_node(mut vals, mut cols, mut colors, mut order, "$k1${r.src}", r.src, 1, r.color, r.cents)
+        sankey_node(mut vals, mut cols, mut colors, mut order, "$k2${r.dst}", r.dst, 2, r.color, r.cents)
+        sankey_link(mut link_vals, mut link_colors, mut link_cols, mut link_order, "${r.src}→${r.dst}", r.src, r.dst, r.cents, r.color, 1, 2)
+    }
+    for i in 0..order.len() {
+        let key: str = order.get(i) ?? ""
+        let nm_raw: str = key[2..]
+        let nm: str = nm_raw.clone()
+        let cents_v: i64 = vals.get(key) ?? 0
+        let col_v: i64 = cols.get(key) ?? 0
+        let color_v: str = colors.get(key) ?? "#00d4ff"
+        nodes.push(SankeyNode { name: nm, color: color_v, cents: cents_v, col: col_v })
+    }
+    for i in 0..link_order.len() {
+        let key: str = link_order.get(i) ?? ""
+        let cents_v: i64 = link_vals.get(key) ?? 0
+        let color_v: str = link_colors.get(key) ?? "#00e676"
+        let cols_v: str = link_cols.get(key) ?? "0:1"
+        let col_arrow: u64 = cols_v.find(":") ?? 1
+        let s_col: i64 = std.num.parse_i64(cols_v[0..col_arrow]) ?? 0
+        let d_col: i64 = std.num.parse_i64(cols_v[col_arrow + 1..]) ?? 1
+        let arrow: u64 = key.find("→") ?? 0
+        let src_p: str = key[0..arrow].clone()
+        let dst_p: str = key[arrow + 3..].clone()
+        links.push(SankeyLink { source: src_p, target: dst_p, cents: cents_v, color: color_v, src_col: s_col, dst_col: d_col })
+    }
+    (nodes, links)
+}
+
+/// تراكم عقدة خريطة التدفق (مفتاح مميز بالعمود لتفادي تضارب الأسماء).
+fn sankey_node(mut vals: std.Map<str, i64>, mut cols: std.Map<str, i64>, mut colors: std.Map<str, str>, mut order: std.Vec<str>, key: str, name: str, col: i64, color: str, cents: i64) {
+    let existing: i64 = vals.get(key) ?? -1
+    if existing < 0 {
+        order.push(key.clone())
+        vals.insert(key.clone(), cents)
+        cols.insert(key.clone(), col)
+        colors.insert(key.clone(), color.clone())
+    } else {
+        vals.insert(key.clone(), existing + cents)
+    }
+}
+
+/// تراكم رابط خريطة التدفق.
+fn sankey_link(mut vals: std.Map<str, i64>, mut colors: std.Map<str, str>, mut colsmap: std.Map<str, str>, mut order: std.Vec<str>, key: str, src: str, dst: str, cents: i64, color: str, src_col: i64, dst_col: i64) {
+    let existing: i64 = vals.get(key) ?? -1
+    if existing < 0 {
+        order.push(key.clone())
+        vals.insert(key.clone(), cents)
+        colors.insert(key.clone(), color.clone())
+        colsmap.insert(key.clone(), "$src_col:$dst_col")
+    } else {
+        vals.insert(key.clone(), existing + cents)
+    }
+}
+
+/// خريطة التدفق (MoneyFlowSankey): شرائط منحنية بين الأعمدة الثلاثة.
+fn sankey_svg_html(nodes: std.Vec<SankeyNode>, links: std.Vec<SankeyLink>) -> str {
+    if links.len() == 0 {
+        return "<div class=\"mono empty-line\">// لا توجد تدفقات في هذه الفترة //</div>"
+    }
+    let h: f64 = 470.0
+    let pad: f64 = 12.0
+    let gap: f64 = 16.0
+    let node_w: f64 = 14.0
+    let x0: f64 = 8.0
+    let x1: f64 = 300.0
+    let x2: f64 = 618.0
+    // مجاميع الأعمدة وعددها
+    let tot0: i64 = 0
+    let tot1: i64 = 0
+    let tot2: i64 = 0
+    let cnt0: i64 = 0
+    let cnt1: i64 = 0
+    let cnt2: i64 = 0
+    for i in 0..nodes.len() {
+        let nd: SankeyNode = nodes.get(i) ?? SankeyNode { name: "", color: "", cents: 0, col: 0 }
+        if nd.col == 0 {
+            tot0 += nd.cents
+            cnt0 += 1
+        } else if nd.col == 1 {
+            tot1 += nd.cents
+            cnt1 += 1
+        } else {
+            tot2 += nd.cents
+            cnt2 += 1
+        }
+    }
+    let mx: i64 = if tot0 > tot1 { tot0 } else { tot1 }
+    if tot2 > mx {
+        // mx يبقى الأكبر
+    }
+    let mx2: i64 = if tot2 > mx { tot2 } else { mx }
+    if mx2 <= 0 {
+        mx2 = 1
+    }
+    let gaps0: f64 = if cnt0 > 1 { gap * (cnt0 - 1).to_f64() } else { 0.0 }
+    let gaps1: f64 = if cnt1 > 1 { gap * (cnt1 - 1).to_f64() } else { 0.0 }
+    let gaps2: f64 = if cnt2 > 1 { gap * (cnt2 - 1).to_f64() } else { 0.0 }
+    let gaps_max: f64 = if gaps0 > gaps1 { gaps0 } else { gaps1 }
+    if gaps2 > gaps_max {
+        gaps_max = gaps2
+    }
+    let scale_fit: f64 = (h - pad * 2.0 - gaps_max) / mx2.to_f64()
+    let scale_full: f64 = (h - pad * 2.0) / mx2.to_f64()
+    let scale: f64 = if scale_fit < scale_full { scale_fit } else { scale_full }
+    // مواضع العقد — مفاتيح مميزة بالعمود
+    let ymap: std.Map<str, f64> = std.Map.new()
+    let hmap: std.Map<str, f64> = std.Map.new()
+    let cur0: f64 = pad
+    let cur1: f64 = pad
+    let cur2: f64 = pad
+    for i in 0..nodes.len() {
+        let nd: SankeyNode = nodes.get(i) ?? SankeyNode { name: "", color: "", cents: 0, col: 0 }
+        let nh: f64 = nd.cents.to_f64() * scale
+        let nk: str = "${nd.col}:${nd.name}"
+        if nd.col == 0 {
+            ymap.insert(nk.clone(), cur0)
+            hmap.insert(nk.clone(), nh)
+            cur0 += nh + gap
+        } else if nd.col == 1 {
+            ymap.insert(nk.clone(), cur1)
+            hmap.insert(nk.clone(), nh)
+            cur1 += nh + gap
+        } else {
+            ymap.insert(nk.clone(), cur2)
+            hmap.insert(nk.clone(), nh)
+            cur2 += nh + gap
+        }
+    }
+    // مؤشرات الاستهلاك لكل عقدة
+    let used: std.Map<str, f64> = std.Map.new()
+    let w_s: str = "640"
+    let h_s: str = "470"
+    let s: str = "<svg viewBox=\"0 0 $w_s $h_s\" style=\"width:100%;height:auto;display:block\">"
+    // الروابط أولاً (خلف العقد)
+    for li in 0..links.len() {
+        let lk: SankeyLink = links.get(li) ?? SankeyLink { source: "", target: "", cents: 0, color: "", src_col: 0, dst_col: 1 }
+        let sk: str = "${lk.src_col}:${lk.source}"
+        let tk: str = "${lk.dst_col}:${lk.target}"
+        let sy: f64 = ymap.get(sk) ?? -1.0
+        let ty: f64 = ymap.get(tk) ?? -1.0
+        if sy < 0.0 || ty < 0.0 {
+            continue
+        }
+        let lh: f64 = lk.cents.to_f64() * scale
+        let lh2: f64 = if lh < 1.0 { 1.0 } else { lh }
+        let su: f64 = used.get(sk) ?? 0.0
+        let tu: f64 = used.get(tk) ?? 0.0
+        let sy_c: f64 = sy + su + lh2 / 2.0
+        let ty_c: f64 = ty + tu + lh2 / 2.0
+        let sx: f64 = if lk.src_col == 0 { x0 + node_w } else { x1 + node_w }
+        let tx: f64 = if lk.dst_col == 1 { x1 } else { x2 }
+        let mid: f64 = (sx + tx) / 2.0
+        let sx_s: str = f2(sx)
+        let tx_s: str = f2(tx)
+        let syc_s: str = f2(sy_c)
+        let tyc_s: str = f2(ty_c)
+        let mid_s: str = f2(mid)
+        let lh_s: str = f2(lh2)
+        let amt: str = fmt_mad(lk.cents)
+        let sname: str = esc(lk.source)
+        let tname: str = esc(lk.target)
+        let lcolor: str = lk.color
+        s.push("<path d=\"M $sx_s $syc_s C $mid_s $syc_s $mid_s $tyc_s $tx_s $tyc_s\" fill=\"none\" stroke=\"$lcolor\" stroke-width=\"$lh_s\" opacity=\"0.3\" data-tip=\"$sname ← $tname: $amt MAD\"/>")
+        used.insert(sk.clone(), su + lh2)
+        used.insert(tk.clone(), tu + lh2)
+    }
+    // العقد + التسميات
+    for i in 0..nodes.len() {
+        let nd: SankeyNode = nodes.get(i) ?? SankeyNode { name: "", color: "", cents: 0, col: 0 }
+        let nk: str = "${nd.col}:${nd.name}"
+        let ny: f64 = ymap.get(nk) ?? pad
+        let nh_raw: f64 = hmap.get(nk) ?? 3.0
+        let nh: f64 = if nh_raw < 3.0 { 3.0 } else { nh_raw }
+        let nx: f64 = if nd.col == 0 { x0 } else if nd.col == 1 { x1 } else { x2 }
+        let ny_s: str = f2(ny)
+        let nh_s: str = f2(nh)
+        let nx_s: str = f2(nx)
+        let amt: str = fmt_mad(nd.cents)
+        let nm: str = esc(nd.name)
+        let lbl_y_s: str = f2(ny + nh / 2.0 + 4.0)
+        if nd.col == 2 {
+            let lx_s: str = f2(x2 - 6.0)
+            s.push("<text x=\"$lx_s\" y=\"$lbl_y_s\" fill=\"var(--t2)\" font-size=\"11.5\" font-weight=\"600\" text-anchor=\"end\" data-tip=\"$nm: $amt MAD\">$nm · $amt</text>")
+        } else {
+            let lx_s: str = f2(nx + node_w + 6.0)
+            s.push("<text x=\"$lx_s\" y=\"$lbl_y_s\" fill=\"var(--t2)\" font-size=\"11.5\" font-weight=\"600\" data-tip=\"$nm: $amt MAD\">$nm · $amt</text>")
+        }
+        s.push("<rect x=\"$nx_s\" y=\"$ny_s\" width=\"14\" height=\"$nh_s\" fill=\"${nd.color}\" stroke=\"none\"/>")
+    }
+    s.push("</svg>")
+    s
 }

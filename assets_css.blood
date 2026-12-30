@@ -875,6 +875,8 @@ svg.chart text { font-family: "Share Tech Mono", monospace; }
 .pending-countdown { display: inline-flex; align-items: center; gap: 4px; border: 1px solid rgba(255,193,7,.3); padding: 4px 8px; font-size: .55rem; color: var(--t3); }
 .pending-countdown.urgent { border-color: rgba(255,92,92,.55); color: var(--red); background: rgba(255,92,92,.08); }
 
+.fh-grid { display: grid; gap: 20px; grid-template-columns: 1fr; }
+@media (min-width: 1024px) { .fh-grid { grid-template-columns: 1.4fr 1fr; } }
 .acc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin: 4px 0 12px; }
 .acc-type-ic { width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; border: 1px solid; flex-shrink: 0; }
 .acc-name { font-family: "Rajdhani", "IBM Plex Sans Arabic", sans-serif; font-size: .95rem; font-weight: 700; color: var(--t1); display: flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
