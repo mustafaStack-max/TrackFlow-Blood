@@ -229,7 +229,7 @@ fn build_analytics_page(user_id: i64, win: RangeWindow, range_key: str, range_fr
     }
     // أكثر تصنيف إنفاقاً
     let top_cats: std.Vec<CatChangeRow> = sql.query_as<CatChangeRow>(
-        "SELECT c.name AS label, c.color_hex AS color, COALESCE(SUM(CASE WHEN t.transaction_date >= ? AND t.transaction_date <= ? THEN t.amount_cents ELSE 0 END), 0) AS cur, COALESCE(SUM(CASE WHEN t.transaction_date >= ? AND t.transaction_date <= ? THEN t.amount_cents ELSE 0 END), 0) AS prev, COUNT(t.id) AS cnt FROM transactions t JOIN categories c ON t.category_id = c.id WHERE t.user_id = ? AND t.type = 'expense' AND t.deleted_at IS NULL GROUP BY c.id HAVING cur > 0 OR prev > 0 ORDER BY cur DESC",
+        "SELECT COALESCE(c.name, 'غير مصنف') AS label, COALESCE(c.color_hex, '#5a8068') AS color, COALESCE(SUM(CASE WHEN t.transaction_date >= ? AND t.transaction_date <= ? THEN t.amount_cents ELSE 0 END), 0) AS cur, COALESCE(SUM(CASE WHEN t.transaction_date >= ? AND t.transaction_date <= ? THEN t.amount_cents ELSE 0 END), 0) AS prev, COUNT(t.id) AS cnt FROM transactions t LEFT JOIN categories c ON t.category_id = c.id WHERE t.user_id = ? AND t.type = 'expense' AND t.deleted_at IS NULL GROUP BY t.category_id HAVING cur > 0 OR prev > 0 ORDER BY cur DESC",
         [sql.text(win.start), sql.text(win.end), sql.text(win.prev_start), sql.text(win.prev_end), sql.int(user_id)],
     )?
     let grand_total: i64 = 0
@@ -248,7 +248,43 @@ fn build_analytics_page(user_id: i64, win: RangeWindow, range_key: str, range_fr
     let top_cat: CatChangeRow = top_cats.get(0) ?? CatChangeRow { label: "", color: "", cur: 0, prev: 0, cnt: 0 }
     let top_cat_pct: i64 = if grand_total > 0 { top_cat.cur * 100 / grand_total } else { 0 }
 
-    let eff_key: str = range_key_of(win, range_key)
+        // التوصيات الذكية (محسوبة مبكراً لشريط الحالة العلوي)
+    // نزيف مستمر: صافي آخر 3 أشهر (الشهر الجاري والسابقان)
+    let t3_all_neg: bool = true
+    let t3_has_data: bool = false
+    let t3_sum: i64 = 0
+    let tmi: i64 = 0
+    while tmi < 3 {
+        let nm: i64 = now_month().to_i64() - tmi
+        let ny: i64 = now_year().to_i64()
+        while nm <= 0 {
+            nm += 12
+            ny -= 1
+        }
+        let m_u: u32 = nm.to_u32()
+        let y_i: i32 = ny.to_i32()
+        let dim3: u32 = std.time.days_in_month(y_i, std.time.Month.check(m_u.to_u8()) ?? std.time.Month(1)).to_u32()
+        let ms3: str = p2(m_u)
+        let ds3: str = p2(dim3)
+        let m_start: str = "$y_i-$ms3-01"
+        let m_end: str = "$y_i-$ms3-$ds3"
+        let m_inc: i64 = range_sum(user_id, "income", m_start, m_end)?
+        let m_exp: i64 = range_sum(user_id, "expense", m_start, m_end)?
+        let m_net: i64 = m_inc - m_exp
+        t3_sum += m_net
+        if m_net >= 0 {
+            t3_all_neg = false
+        }
+        if m_inc > 0 || m_exp > 0 {
+            t3_has_data = true
+        }
+        tmi += 1
+    }
+    let t3_bleeding: bool = t3_all_neg && t3_has_data
+    let t3_impact: i64 = if t3_bleeding { if t3_sum < 0 { -t3_sum } else { t3_sum } } else { 0 }
+    let insights: std.Vec<Insight> = build_insights(cur_inc, cur_exp, net, savings_rate, has_income, projected, top3_share, conc_status, top_cat.label, top_cat_pct, direction, total_change, top_cats, t3_bleeding, t3_impact)
+
+let eff_key: str = range_key_of(win, range_key)
     let s: str = ""
     // ═══ 1) ترويسة التحليلات (AnalyticsHeaderWidget) ═══
     let ranges: std.Vec<(str, str)> = [("month", "هذا الشهر"), ("lastMonth", "الشهر الماضي"), ("30d", "30 يوم"), ("90d", "3 أشهر"), ("6m", "6 أشهر"), ("ytd", "هذه السنة"), ("365d", "سنة كاملة"), ("all", "كل السجل"), ("custom", "مخصص")]
@@ -264,6 +300,23 @@ fn build_analytics_page(user_id: i64, win: RangeWindow, range_key: str, range_fr
     s.push("</div>\n<div class=\"an-custom\" id=\"customRange\" style=\"display:")
     s.push(if eff_key == "custom" { "flex" } else { "none" })
     s.push("\">\n<input type=\"date\" id=\"crFrom\" value=\"${esc(range_from)}\" placeholder=\"من\">\n<span class=\"mono\">←</span>\n<input type=\"date\" id=\"crTo\" value=\"${esc(range_to)}\" placeholder=\"إلى\">\n<button type=\"button\" onclick=\"tfApplyCustomRange()\">تطبيق الفترة المخصصة</button>\n</div>\n</div>\n")
+    // شريط الحالة العلوي (StatusBanner): أخطر إشارة أولاً
+    let top_insight: Insight = insights.get(0) ?? Insight { kind: "", title: "", message: "", action_label: "", action_href: "", impact: 0 }
+    let ti: u64 = 0
+    while ti < insights.len() {
+        let cand: Insight = insights.get(ti) ?? Insight { kind: "", title: "", message: "", action_label: "", action_href: "", impact: 0 }
+        if cand.kind == "danger" || cand.kind == "warning" {
+            top_insight = cand
+            break
+        }
+        ti += 1
+    }
+    if top_insight.kind == "danger" || top_insight.kind == "warning" {
+        let b_color: str = if top_insight.kind == "danger" { "var(--red)" } else { "var(--amber)" }
+        let b_title: str = esc(top_insight.title)
+        let b_msg: str = esc(top_insight.message)
+        s.push("<div style=\"display:flex;gap:12px;align-items:flex-start;border:1px solid color-mix(in srgb,$b_color 33%,transparent);background:color-mix(in srgb,$b_color 4%,transparent);padding:10px 16px;margin-bottom:20px\">\n<span style=\"color:$b_color;flex-shrink:0;margin-top:2px;display:grid;place-items:center\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\"><path d=\"M10 3l8 13H2L10 3z\" stroke-linejoin=\"round\"/><path d=\"M10 9v3M10 14.2v.3\" stroke-linecap=\"round\"/></svg></span>\n<div style=\"min-width:0\"><span class=\"ar\" style=\"font-size:.78rem;font-weight:700;color:$b_color\">$b_title:</span> <span class=\"ar\" style=\"font-size:.72rem;color:var(--t2)\">$b_msg</span></div>\n</div>\n")
+    }
 
     // ═══ 2) بطاقات KPI الأربع (AnalyticsKpisSection) ═══
     let inc_txt: str = fmt_mad(cur_inc)
@@ -458,27 +511,49 @@ fn build_analytics_page(user_id: i64, win: RangeWindow, range_key: str, range_fr
         s.push("</div>")
     }
     s.push("</div>\n</div>\n")
-    // التوصيات الذكية
-    let insights: std.Vec<Insight> = build_insights(cur_inc, cur_exp, net, savings_rate, has_income, projected, top3_share, conc_status, top_cat.label, top_cat_pct, direction, total_change, top_cats)
+    // عدادات الأنواع لصف الملخص
     let n_danger: i64 = 0
+    let n_warn: i64 = 0
+    let n_succ: i64 = 0
+    let n_info: i64 = 0
     for i in 0..insights.len() {
-        let ins: Insight = insights.get(i) ?? Insight { kind: "", title: "", message: "", action_label: "", action_href: "" }
+        let ins: Insight = insights.get(i) ?? Insight { kind: "", title: "", message: "", action_label: "", action_href: "", impact: 0 }
         if ins.kind == "danger" {
             n_danger += 1
+        } else if ins.kind == "warning" {
+            n_warn += 1
+        } else if ins.kind == "success" {
+            n_succ += 1
+        } else {
+            n_info += 1
         }
     }
     let badge_txt: str = if insights.len() > 0 { "${insights.len()} توصية" } else { "لا توصيات بعد" }
     s.push("<div class=\"card\" style=\"padding:0\"><div class=\"tbl-h\"><div class=\"card-t\">التوصيات الذكية</div><div style=\"display:flex;align-items:center;gap:8px\"><span class=\"panel-badge\">$badge_txt</span>")
-    if n_danger > 0 {
-        s.push("<span class=\"mono\" style=\"font-weight:700;font-size:.6rem;letter-spacing:1px;padding:2px 8px;border:1px solid color-mix(in srgb,var(--red) 40%,transparent);color:var(--red);background:color-mix(in srgb,var(--red) 10%,transparent)\">انتبه</span>")
-    }
     s.push("</div></div>\n<div style=\"padding:16px\">\n")
+    // صف «ملخص التحليلات» بالشارات
+    if insights.len() > 0 {
+        s.push("<div style=\"display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-bottom:8px;border-bottom:1px solid var(--b);margin-bottom:12px\">\n<span class=\"ar\" style=\"font-size:.68rem;font-weight:600;color:var(--t3)\">ملخص التحليلات</span>\n")
+        if n_danger > 0 {
+            s.push("<span class=\"mono\" style=\"font-size:.6rem;font-weight:700;padding:2px 8px;border:1px solid color-mix(in srgb,var(--red) 40%,transparent);color:var(--red);background:color-mix(in srgb,var(--red) 10%,transparent)\">$n_danger خطر</span>\n")
+        }
+        if n_warn > 0 {
+            s.push("<span class=\"mono\" style=\"font-size:.6rem;font-weight:700;padding:2px 8px;border:1px solid color-mix(in srgb,var(--amber) 40%,transparent);color:var(--amber);background:color-mix(in srgb,var(--amber) 10%,transparent)\">$n_warn تحذير</span>\n")
+        }
+        if n_succ > 0 {
+            s.push("<span class=\"mono\" style=\"font-size:.6rem;font-weight:700;padding:2px 8px;border:1px solid color-mix(in srgb,var(--green) 40%,transparent);color:var(--green);background:color-mix(in srgb,var(--green) 10%,transparent)\">$n_succ إيجابي</span>\n")
+        }
+        if n_info > 0 {
+            s.push("<span class=\"mono\" style=\"font-size:.6rem;font-weight:700;padding:2px 8px;border:1px solid color-mix(in srgb,var(--cyan) 40%,transparent);color:var(--cyan);background:color-mix(in srgb,var(--cyan) 10%,transparent)\">$n_info معلومة</span>\n")
+        }
+        s.push("</div>\n")
+    }
     if insights.len() == 0 {
         s.push("<div class=\"mono empty-line\">// لا توجد توصيات ذكية — جرّب فترة أطول أو أضف معاملات //</div>")
     } else {
         s.push("<div style=\"display:flex;flex-direction:column;gap:12px\">\n")
         for i in 0..insights.len() {
-            let ins: Insight = insights.get(i) ?? Insight { kind: "", title: "", message: "", action_label: "", action_href: "" }
+            let ins: Insight = insights.get(i) ?? Insight { kind: "", title: "", message: "", action_label: "", action_href: "", impact: 0 }
             let color: str = if ins.kind == "danger" { "var(--red)" } else if ins.kind == "warning" { "var(--amber)" } else if ins.kind == "success" { "var(--green)" } else { "var(--cyan)" }
             let type_lbl: str = if ins.kind == "danger" { "خطر" } else if ins.kind == "warning" { "تحذير" } else if ins.kind == "success" { "إيجابي" } else { "معلومة" }
             let ins_icon: str = if ins.kind == "danger" {
@@ -492,7 +567,15 @@ fn build_analytics_page(user_id: i64, win: RangeWindow, range_key: str, range_fr
             }
             let msg: str = esc(ins.message)
             let title: str = esc(ins.title)
-            s.push("<div style=\"position:relative;border:1px solid color-mix(in srgb,$color 35%,transparent);background:color-mix(in srgb,$color 4%,transparent);padding:14px;overflow:hidden\">\n<i style=\"position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,transparent,$color,transparent)\"></i>\n<div style=\"display:flex;gap:12px;align-items:flex-start\">\n<span style=\"width:36px;height:36px;display:grid;place-items:center;border:1px solid color-mix(in srgb,$color 33%,transparent);color:$color;flex-shrink:0\">$ins_icon</span>\n<div style=\"flex:1;min-width:0\">\n<div style=\"display:flex;align-items:center;gap:8px;margin-bottom:4px\"><strong>$title</strong><span class=\"mono\" style=\"font-size:.52rem;letter-spacing:1px;padding:2px 6px;border:1px solid color-mix(in srgb,$color 33%,transparent);color:$color\">$type_lbl</span></div>\n<p style=\"color:var(--t2);font-size:.75rem;line-height:1.8\">$msg</p>\n<a href=\"${ins.action_href}\" style=\"display:inline-flex;align-items:center;gap:6px;margin-top:10px;font-size:.7rem;font-weight:700;border:1px solid color-mix(in srgb,$color 33%,transparent);color:$color;background:color-mix(in srgb,$color 5%,transparent);padding:4px 10px\">${ins.action_label} <span dir=\"ltr\">←</span></a>\n</div>\n</div>\n</div>\n")
+            s.push("<div style=\"position:relative;border:1px solid color-mix(in srgb,$color 35%,transparent);background:color-mix(in srgb,$color 4%,transparent);padding:14px;overflow:hidden\">\n<i style=\"position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,transparent,$color,transparent)\"></i>\n<div style=\"display:flex;gap:12px;align-items:flex-start\">\n<span style=\"width:36px;height:36px;display:grid;place-items:center;border:1px solid color-mix(in srgb,$color 33%,transparent);color:$color;flex-shrink:0\">$ins_icon</span>\n<div style=\"flex:1;min-width:0\">\n<div style=\"display:flex;align-items:center;gap:8px;margin-bottom:4px\"><strong>$title</strong><span class=\"mono\" style=\"font-size:.52rem;letter-spacing:1px;padding:2px 6px;border:1px solid color-mix(in srgb,$color 33%,transparent);color:$color\">$type_lbl</span></div>\n<p style=\"color:var(--t2);font-size:.75rem;line-height:1.8\">$msg</p>\n")
+            if ins.impact > 0 {
+                let impact_txt: str = fmt_mad(ins.impact)
+                s.push("<div class=\"mono\" style=\"font-size:.62rem;margin-top:8px;display:flex;align-items:center;gap:6px;color:var(--t4)\"><span style=\"width:6px;height:6px;border-radius:999px;background:$color;display:inline-block\"></span>أثر مالي: <strong style=\"color:var(--t3)\" dir=\"ltr\">$impact_txt MAD</strong></div>\n")
+            }
+            if ins.action_label.len() > 0 {
+                s.push("<a href=\"${ins.action_href}\" style=\"display:inline-flex;align-items:center;gap:6px;margin-top:10px;font-size:.7rem;font-weight:700;border:1px solid color-mix(in srgb,$color 33%,transparent);color:$color;background:color-mix(in srgb,$color 5%,transparent);padding:4px 10px\">${ins.action_label} <span dir=\"ltr\">←</span></a>\n")
+            }
+            s.push("</div>\n</div>\n</div>\n")
         }
         s.push("</div>\n<div style=\"font-size:.62rem;color:var(--t4);text-align:center;padding-top:8px\">// التوصيات تعتمد على بيانات الفترة المختارة وتُحدَّث مع كل تغيير فترة //</div>")
     }
@@ -514,77 +597,199 @@ pub struct Insight {
     pub message: str,
     pub action_label: str,
     pub action_href: str,
+    pub impact: i64,
+}
+
+/// صيغة money الأصلية: number_format(value, 2) — «250.50» بلا لاحقة.
+fn money_txt(c: i64) -> str {
+    let neg: bool = c < 0
+    let abs: i64 = if neg { -c } else { c }
+    let sign: str = if neg { "-" } else { "" }
+    let w3: i64 = abs / 100000
+    let rest: i64 = abs % 100000
+    let w2: i64 = rest / 100
+    let frac: i64 = abs % 100
+    let f1: i64 = frac / 10
+    let f2: i64 = frac % 10
+    if w3 > 0 {
+        let w2s: str = if w2 < 100 { "0$w2" } else { "$w2" }
+        let w2p: str = if w2 < 10 { "0$w2s" } else { "$w2s" }
+        "$sign$w3,$w2p.$f1$f2"
+    } else {
+        "$sign$w2.$f1$f2"
+    }
+}
+
+/// خطورة النوع للترتيب: خطر ← تحذير ← إيجابي ← معلومة.
+fn insight_severity(kind: str) -> i64 {
+    if kind == "danger" {
+        0
+    } else if kind == "warning" {
+        1
+    } else if kind == "success" {
+        2
+    } else {
+        3
+    }
 }
 
 /// توليد التوصيات الذكية (AnalyticsService::insights في الأصل).
-fn build_insights(income: i64, expense: i64, net: i64, savings_rate: i64, has_income: bool, projected: i64, top3_share: i64, conc_status: str, top_cat_name: str, top_cat_pct: i64, direction: str, total_change: i64, cats: std.Vec<CatChangeRow>) -> std.Vec<Insight> {
+fn build_insights(income: i64, expense: i64, net: i64, savings_rate: i64, has_income: bool, projected: i64, top3_share: i64, conc_status: str, top_cat_name: str, top_cat_pct: i64, direction: str, total_change: i64, cats: std.Vec<CatChangeRow>, t3_all_neg: bool, t3_impact: i64) -> std.Vec<Insight> {
     let out: std.Vec<Insight> = std.Vec.new()
     let top_contrib: CatChangeRow = cats.get(0) ?? CatChangeRow { label: "", color: "", cur: 0, prev: 0, cnt: 0 }
     if expense == 0 && income == 0 {
-        out.push(Insight { kind: "info", title: "لا توجد بيانات كافية", message: "أضف معاملات مالية حتى تتمكن صفحة التحليلات من توليد توصيات ذكية.", action_label: "أضف معاملة", action_href: "/transactions" })
+        out.push(Insight { kind: "info", title: "لا توجد بيانات كافية", message: "أضف معاملات مالية حتى تتمكن صفحة التحليلات من توليد توصيات ذكية.", action_label: "أضف معاملة", action_href: "/transactions", impact: 0 })
         return out
     }
     // ارتفاع في المصاريف
     if direction == "up" && total_change > 0 {
-        let tc: str = fmt_mad(total_change)
+        let tc: str = money_txt(total_change)
         let msg: str = if top_contrib.cur > top_contrib.prev {
-            let d: str = fmt_mad(top_contrib.cur - top_contrib.prev)
-            "ارتفعت المصاريف بمقدار $tc MAD مقارنة بالفترة السابقة. أكبر مساهم في هذا الارتفاع هو «${top_contrib.label}» بزيادة $d MAD."
+            let d: str = money_txt(top_contrib.cur - top_contrib.prev)
+            "ارتفعت المصاريف بمقدار $tc مقارنة بالفترة السابقة. أكبر مساهم في هذا الارتفاع هو «${top_contrib.label}» بزيادة $d."
         } else {
-            "ارتفعت المصاريف بمقدار $tc MAD مقارنة بالفترة السابقة."
+            "ارتفعت المصاريف بمقدار $tc مقارنة بالفترة السابقة."
         }
-        out.push(Insight { kind: "warning", title: "ارتفاع في المصاريف", message: msg, action_label: "راجع المعاملات", action_href: "/transactions" })
+        let is_danger: bool = prev_exp_positive(total_change, expense)
+        let kind: str = if is_danger { "danger" } else { "warning" }
+        out.push(Insight { kind: kind, title: "ارتفاع في المصاريف", message: msg, action_label: "راجع المعاملات", action_href: "/transactions", impact: total_change })
     }
     // انخفاض في المصاريف
     if direction == "down" && total_change < 0 {
-        let tc: str = fmt_mad(-total_change)
+        let tc: str = money_txt(-total_change)
         let msg: str = if top_contrib.label.len() > 0 && top_contrib.prev > top_contrib.cur {
-            let d: str = fmt_mad(top_contrib.prev - top_contrib.cur)
-            "انخفضت المصاريف بمقدار $tc MAD. أكبر تحسن جاء من «${top_contrib.label}» بانخفاض $d MAD."
+            let d: str = money_txt(top_contrib.prev - top_contrib.cur)
+            "انخفضت المصاريف بمقدار $tc. أكبر تحسن جاء من «${top_contrib.label}» بانخفاض $d."
         } else {
-            "انخفضت المصاريف بمقدار $tc MAD مقارنة بالفترة السابقة."
+            "انخفضت المصاريف بمقدار $tc مقارنة بالفترة السابقة."
         }
-        out.push(Insight { kind: "success", title: "انخفاض في المصاريف", message: msg, action_label: "شاهد ما نجح", action_href: "/transactions" })
+        out.push(Insight { kind: "success", title: "انخفاض في المصاريف", message: msg, action_label: "شاهد ما نجح", action_href: "/transactions", impact: -total_change })
     }
     // الصافي سالب
     if net < 0 {
-        let abs_net: str = fmt_mad(-net)
-        out.push(Insight { kind: "danger", title: "الصافي سالب", message: "لقد صرفت أكثر من دخلك خلال هذه الفترة بمقدار $abs_net MAD.", action_label: "راجع المعاملات", action_href: "/transactions" })
+        let abs_net: str = money_txt(-net)
+        out.push(Insight { kind: "danger", title: "الصافي سالب", message: "لقد صرفت أكثر من دخلك خلال هذه الفترة بمقدار $abs_net.", action_label: "راجع المعاملات", action_href: "/transactions", impact: -net })
     }
     // لا يوجد دخل مسجل
     if !has_income && expense > 0 {
-        out.push(Insight { kind: "danger", title: "لا يوجد دخل مسجل", message: "توجد مصاريف بدون دخل مسجل في هذه الفترة، لذلك لا يمكن حساب معدل الادخار.", action_label: "سجّل دخلًا", action_href: "/transactions" })
+        out.push(Insight { kind: "danger", title: "لا يوجد دخل مسجل", message: "توجد مصاريف بدون دخل مسجل في هذه الفترة، لذلك لا يمكن حساب معدل الادخار.", action_label: "سجّل دخلًا", action_href: "/transactions", impact: expense })
     }
     if has_income {
         if savings_rate < 0 {
-            out.push(Insight { kind: "danger", title: "معدل الادخار سالب", message: "أنت تصرف أكثر مما يدخل. حاول تقليل أكبر التصنيفات غير الضرورية.", action_label: "راجع الميزانيات", action_href: "/budgets" })
+            out.push(Insight { kind: "danger", title: "معدل الادخار سالب", message: "أنت تصرف أكثر مما يدخل. حاول تقليل أكبر التصنيفات غير الضرورية.", action_label: "راجع الميزانيات", action_href: "/budgets", impact: if net < 0 { -net } else { 0 } })
         } else if savings_rate < 10 {
-            out.push(Insight { kind: "warning", title: "معدل الادخار منخفض", message: "معدل الادخار الحالي هو $savings_rate%. يُفضّل رفعه تدريجيًا إلى 10% على الأقل.", action_label: "حدّد هدف ادخار", action_href: "/goals" })
-        } else {
-            out.push(Insight { kind: "success", title: "معدل ادخار جيد", message: "معدل الادخار الحالي هو $savings_rate%. استمر على هذا النمط.", action_label: "وجّه الفائض لهدف", action_href: "/goals" })
+            out.push(Insight { kind: "warning", title: "معدل الادخار منخفض", message: "معدل الادخار الحالي هو $savings_rate%. يُفضّل رفعه تدريجيًا إلى 10% على الأقل.", action_label: "حدّد هدف ادخار", action_href: "/goals", impact: 0 })
+        } else if savings_rate >= 20 {
+            out.push(Insight { kind: "success", title: "معدل ادخار جيد", message: "معدل الادخار الحالي هو $savings_rate%. استمر على هذا النمط.", action_label: "وجّه الفائض لهدف", action_href: "/goals", impact: 0 })
         }
         // التوقع
         if projected > 0 {
             if projected > income {
-                let p: str = fmt_mad(projected)
-                out.push(Insight { kind: "danger", title: "توقع بتجاوز الدخل", message: "إذا استمر نسق الإنفاق الحالي، فستبلغ مصاريف هذا الشهر حوالي $p MAD، أي أعلى من الدخل المسجل.", action_label: "راجع الميزانيات", action_href: "/budgets" })
+                let p: str = money_txt(projected)
+                out.push(Insight { kind: "danger", title: "توقع بتجاوز الدخل", message: "إذا استمر نسق الإنفاق الحالي، فستبلغ مصاريف هذا الشهر حوالي $p، أي أعلى من الدخل المسجل.", action_label: "راجع الميزانيات", action_href: "/budgets", impact: projected - income })
             } else if projected > income * 9 / 10 {
-                let p: str = fmt_mad(projected)
-                out.push(Insight { kind: "warning", title: "اقتراب من حدود الدخل", message: "من المتوقع أن تصل مصاريف هذا الشهر إلى $p MAD، أي أكثر من 90% من دخلك.", action_label: "راجع الميزانيات", action_href: "/budgets" })
+                let p: str = money_txt(projected)
+                out.push(Insight { kind: "warning", title: "اقتراب من حدود الدخل", message: "من المتوقع أن تصل مصاريف هذا الشهر إلى $p، أي أكثر من 90% من دخلك.", action_label: "راجع الميزانيات", action_href: "/budgets", impact: income - projected })
             }
         }
     }
     // التركيز
     if conc_status == "high" {
-        out.push(Insight { kind: "warning", title: "تركيز مرتفع في المصاريف", message: "تركيز مرتفع: $top3_share% من مصاريفك تذهب إلى أكبر 3 تصنيفات فقط.", action_label: "وزّع على ميزانيات", action_href: "/budgets" })
+        out.push(Insight { kind: "warning", title: "تركيز مرتفع في المصاريف", message: "تركيز مرتفع: $top3_share% من مصاريفك تذهب إلى أكبر 3 تصنيفات فقط.", action_label: "وزّع على ميزانيات", action_href: "/budgets", impact: 0 })
     }
-    if top_cat_name.len() > 0 && top_cat_pct >= 50 {
-        out.push(Insight { kind: "warning", title: "تصنيف واحد يسيطر على الصرف", message: "«$top_cat_name» يستهلك $top_cat_pct% من إجمالي مصاريفك.", action_label: "راجع تصنيفك", action_href: "/categories" })
+    if top_cat_name.len() > 0 && top_cat_pct >= 45 {
+        out.push(Insight { kind: "warning", title: "تصنيف واحد يسيطر على الصرف", message: "«$top_cat_name» يستهلك $top_cat_pct% من إجمالي مصاريفك.", action_label: "راجع تصنيفك", action_href: "/categories", impact: 0 })
+    }
+    // تصنيف جديد مؤثر (≥10% من المصاريف)
+    if expense > 0 {
+        let i: u64 = 0
+        while i < cats.len() {
+            let c: CatChangeRow = cats.get(i) ?? CatChangeRow { label: "", color: "", cur: 0, prev: 0, cnt: 0 }
+            if c.prev == 0 && c.cur > 0 {
+                let share10: i64 = c.cur * 1000 / expense
+                if share10 >= 100 {
+                    let s_w: i64 = share10 / 10
+                    let s_f: i64 = share10 % 10
+                    out.push(Insight { kind: "info", title: "تصنيف جديد مؤثر", message: "ظهر التصنيف «${c.label}» في هذه الفترة ويمثل $s_w.$s_f% من المصاريف.", action_label: "راجع المعاملات", action_href: "/transactions", impact: c.cur })
+                }
+                break
+            }
+            i += 1
+        }
+    }
+    // نزيف مستمر منذ 3 أشهر
+    if t3_all_neg {
+        out.push(Insight { kind: "danger", title: "نزيف مستمر منذ 3 أشهر", message: "الصافي المالي سالب لآخر ثلاثة أشهر متتالية. راجع المصاريف الثابتة أو ابحث عن مصادر دخل إضافية.", action_label: "", action_href: "", impact: t3_impact })
     }
     if out.len() == 0 {
-        out.push(Insight { kind: "info", title: "الوضع مستقر", message: "لا توجد إشارات مهمة في هذه الفترة. استمر في المتابعة.", action_label: "عرض المعاملات", action_href: "/transactions" })
+        out.push(Insight { kind: "info", title: "الوضع مستقر", message: "لا توجد إشارات مهمة في هذه الفترة. استمر في المتابعة.", action_label: "عرض المعاملات", action_href: "/transactions", impact: 0 })
     }
-    out
+    // الترتيب: خطر ← تحذير ← إيجابي ← معلومة، ثم |الأثر| تنازلياً
+    let sorted: std.Vec<Insight> = std.Vec.new()
+    let g0: std.Vec<Insight> = std.Vec.new()
+    let g1: std.Vec<Insight> = std.Vec.new()
+    let g2: std.Vec<Insight> = std.Vec.new()
+    let g3: std.Vec<Insight> = std.Vec.new()
+    for i in 0..out.len() {
+        let ins: Insight = out.get(i) ?? Insight { kind: "", title: "", message: "", action_label: "", action_href: "", impact: 0 }
+        let sev: i64 = insight_severity(ins.kind)
+        if sev == 0 {
+            g0 = insight_insert_sorted(g0, ins)
+        } else if sev == 1 {
+            g1 = insight_insert_sorted(g1, ins)
+        } else if sev == 2 {
+            g2 = insight_insert_sorted(g2, ins)
+        } else {
+            g3 = insight_insert_sorted(g3, ins)
+        }
+    }
+    for i in 0..g0.len() {
+        sorted.push(g0.get(i) ?? Insight { kind: "", title: "", message: "", action_label: "", action_href: "", impact: 0 })
+    }
+    for i in 0..g1.len() {
+        sorted.push(g1.get(i) ?? Insight { kind: "", title: "", message: "", action_label: "", action_href: "", impact: 0 })
+    }
+    for i in 0..g2.len() {
+        sorted.push(g2.get(i) ?? Insight { kind: "", title: "", message: "", action_label: "", action_href: "", impact: 0 })
+    }
+    for i in 0..g3.len() {
+        sorted.push(g3.get(i) ?? Insight { kind: "", title: "", message: "", action_label: "", action_href: "", impact: 0 })
+    }
+    sorted
+}
+
+/// إدراج مرتب حسب |الأثر| تنازلياً (بلا وسائط فهرسة).
+fn insight_insert_sorted(v: std.Vec<Insight>, item: Insight) -> std.Vec<Insight> {
+    let out_v: std.Vec<Insight> = std.Vec.new()
+    let placed: bool = false
+    let ai: i64 = if item.impact < 0 { -item.impact } else { item.impact }
+    for k in 0..v.len() {
+        let cur: Insight = v.get(k) ?? item.clone()
+        if !placed {
+            let ci: i64 = if cur.impact < 0 { -cur.impact } else { cur.impact }
+            if ai > ci {
+                out_v.push(item.clone())
+                placed = true
+            }
+        }
+        out_v.push(cur)
+    }
+    if !placed {
+        out_v.push(item.clone())
+    }
+    out_v
+}
+
+/// ارتفاع ≥25% عن فترة سابقة موجبة = خطر (وإلا تحذير).
+fn prev_exp_positive(total_change: i64, cur_exp: i64) -> bool {
+    if cur_exp <= 0 {
+        return false
+    }
+    let prev: i64 = cur_exp - total_change
+    if prev <= 0 {
+        return false
+    }
+    total_change * 100 / prev >= 25
 }
 
 /// إحداثي ص لعنصر القيمة في الشلال.
