@@ -22,7 +22,21 @@ pub fn page_dashboard(q: str, ctx: Ctx) -> http.Response
         .Some(s) => (s.flash.clone(), s.flash_type.clone())
         .None => ("", "")
     }
-    let content: str = build_dashboard(user, stats)?
+    let range_key: str = q_param(q, "range")
+    let from_q: str = q_param(q, "from")
+    let to_q: str = q_param(q, "to")
+    let gran: str = q_param(q, "gran")
+    let eff_q: str = if range_key.len() > 0 {
+        q.clone()
+    } else if from_q.len() > 0 && to_q.len() > 0 {
+        "range=custom&from=$from_q&to=$to_q"
+    } else {
+        "range=month"
+    }
+    let win: RangeWindow = resolve_range(eff_q)
+    let range_out: str = if range_key.len() > 0 { range_key.clone() } else { "month".clone() }
+    let gran_out: str = if gran == "day" || gran == "week" || gran == "15d" || gran == "month" || gran == "quarter" || gran == "year" { gran.clone() } else { "auto".clone() }
+    let content: str = build_dashboard(user, stats, win, range_out, gran_out, from_q, to_q)?
     let page: str = app_shell("/dashboard", "لوحة التحكم", user, stats.net_worth_cents, stats.accounts, stats.transactions, csrf, flash, flash_type, content)?
     html_response(200, page)
 }
@@ -38,42 +52,36 @@ fn month_window() -> (str, str, str) needs { std.sys.Clock } {
     (start, end, "هذا الشهر")
 }
 
-fn build_dashboard(user: UserInfo, stats: NavStats) -> str
+fn build_dashboard(user: UserInfo, stats: NavStats, win: RangeWindow, range_key: str, gran: str, from_q: str, to_q: str) -> str
     needs { sql.Db, std.sys.Clock }
     fails { sql.Error }
 {
     let uid: i64 = user.id
-    let (m_start, m_end, m_label): (str, str, str) = month_window()
+    let (m_start, m_end, m_label): (str, str, str) = (win.start.clone(), win.end.clone(), win.label.clone())
     // KPIs
     let expense: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE user_id = ? AND type = 'expense' AND deleted_at IS NULL AND transaction_date >= ? AND transaction_date <= ?", [sql.int(uid), sql.text(m_start), sql.text(m_end)])?
     let income: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE user_id = ? AND type = 'income' AND deleted_at IS NULL AND transaction_date >= ? AND transaction_date <= ?", [sql.int(uid), sql.text(m_start), sql.text(m_end)])?
     let net: i64 = income - expense
     let tx_count: i64 = sql.scalar<i64>("SELECT COUNT(*) FROM transactions WHERE user_id = ? AND deleted_at IS NULL AND transaction_date >= ? AND transaction_date <= ?", [sql.int(uid), sql.text(m_start), sql.text(m_end)])?
-    // الشهر السابق للمقارنة
-    let parts: std.Vec<str> = m_start.split("-")
-    let y: i32 = (std.num.parse_i64(parts.get(0) ?? "2026") ?? 2026).to_i32()
-    let m: u32 = (std.num.parse_u64(parts.get(1) ?? "1") ?? 1).to_u32()
-    let d: u32 = (std.num.parse_u64(parts.get(2) ?? "1") ?? 1).to_u32()
-    let dim: u32 = std.time.days_in_month(y, std.time.Month.check(m.to_u8()) ?? std.time.Month(1)).to_u32()
-    let (py, pm): (i32, u32) = if m == 1 { (y - 1, 12u32) } else { (y, m - 1) }
-    let pm2: str = p2(pm)
-    let prev_start: str = "${py}-$pm2-01"
-    let pdim: u32 = std.time.days_in_month(py, std.time.Month.check(pm.to_u8()) ?? std.time.Month(1)).to_u32()
-    let pdim2: str = p2(pdim)
-    let prev_end: str = "${py}-$pm2-$pdim2"
+    // الفترة السابقة للمقارنة (من نافذة النطاق)
+    let prev_start: str = win.prev_start
+    let prev_end: str = win.prev_end
     let prev_exp: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE user_id = ? AND type = 'expense' AND deleted_at IS NULL AND transaction_date >= ? AND transaction_date <= ?", [sql.int(uid), sql.text(prev_start), sql.text(prev_end)])?
     let prev_inc: i64 = sql.scalar<i64>("SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE user_id = ? AND type = 'income' AND deleted_at IS NULL AND transaction_date >= ? AND transaction_date <= ?", [sql.int(uid), sql.text(prev_start), sql.text(prev_end)])?
     let exp_delta: str = trend_badge(expense, prev_exp, true)
     let inc_delta: str = trend_badge(income, prev_inc, false)
-    // توقع نهاية الشهر
+    // توقع نهاية الفترة
     let exp_txt: str = fmt_mad(expense)
     let inc_txt: str = fmt_mad(income)
     let net_txt: str = fmt_mad(net)
     let wealth_txt: str = fmt_mad(stats.net_worth_cents)
-    let predict_html: str = if d > 0 && expense > 0 {
-        let proj: i64 = expense / d.to_i64() * dim.to_i64()
+    let today_d: std.time.Date = now_local().date
+    let d: i64 = an_days_between(m_start, std.time.format_date(today_d)) + 1
+    let total_days: i64 = an_days_between(m_start, m_end) + 1
+    let predict_html: str = if d > 0 && total_days > d && expense > 0 {
+        let proj: i64 = expense / d * total_days
         let proj_txt: str = fmt_mad(proj)
-        "<div class=\"kpi-pred\"><span class=\"mono\">$proj_txt MAD</span><span>متوقع نهاية الشهر</span></div>"
+        "<div class=\"kpi-pred\"><span class=\"mono\">$proj_txt MAD</span><span>متوقع نهاية الفترة</span></div>"
     } else {
         ""
     }
@@ -94,10 +102,52 @@ fn build_dashboard(user: UserInfo, stats: NavStats) -> str
     s.push("</div>\n")
     // الحسابات — نظرة سريعة (AccountsQuickView)
     s.push(accounts_quick_view(uid, m_start, m_end)?)
-    // تحليل التدفق المالي
-    let flow_points: std.Vec<FlowPoint> = flow_chart_data(uid, 14)?
-    let flow_svg: str = svg_flow_chart(flow_points)
-    s.push("<div class=\"card chart-card\" style=\"margin-bottom:20px\"><div class=\"card-h\"><div class=\"card-t\">تحليل التدفق المالي</div><span class=\"panel-badge\">$m_label</span></div><div class=\"chart-legend\"><span class=\"legend-it\"><span class=\"cat-dot\" style=\"background:var(--green)\"></span> دخل</span><span class=\"legend-it\"><span class=\"cat-dot\" style=\"background:var(--red)\"></span> مصروف</span></div>$flow_svg</div>\n")
+    // ═══ تحليل التدفق المالي المتقدم (FlowChartSection) ═══
+    let flow_days: std.Vec<FlowDay> = flow_daily_series(uid, m_start, m_end)?
+    let day_count: u64 = (an_days_between(m_start, m_end) + 1).to_u64()
+    let eff_gran: str = if gran == "auto" || gran.len() == 0 { flow_auto_granularity(day_count) } else { gran }
+    let buckets: std.Vec<FlowBucket> = flow_bucket_series(flow_days, eff_gran)
+    let flow_svg: str = advanced_flow_chart_html(buckets, gran == "auto" || gran.len() == 0, eff_gran)
+    let flow_stats: str = flow_stats_row(buckets)
+    // شريط الأدوات: فترات + دقة + خيارات + تصدير
+    let ranges: std.Vec<(str, str)> = [("month", "هذا الشهر"), ("lastMonth", "الشهر الماضي"), ("30d", "30 يوم"), ("90d", "3 أشهر"), ("6m", "6 أشهر"), ("ytd", "هذه السنة"), ("365d", "سنة كاملة"), ("all", "كل السجل"), ("custom", "مخصص")].to_vec()
+    let ranges_html: str = ""
+    for i in 0..ranges.len() {
+        let (rkey, rlbl): (str, str) = ranges.get(i) ?? ("month", "هذا الشهر")
+        let on: str = if rkey == range_key { " on" } else { "" }
+        let href: str = if rkey == "custom" { "#".clone() } else { "/dashboard?range=$rkey&gran=$gran" }
+        let click: str = if rkey == "custom" { " onclick=\"tfFlowCustom();return false\"" } else { "" }
+        let custom_cls: str = if rkey == "custom" { " custom" } else { "" }
+        ranges_html.push("<a class=\"range-btn$on$custom_cls\" href=\"$href\"$click>$rlbl</a>")
+    }
+    let gran_defs: std.Vec<(str, str)> = [("auto", "تلقائي"), ("day", "يومي"), ("week", "أسبوعي"), ("15d", "نصف شهري"), ("month", "شهري"), ("quarter", "ربع سنوي"), ("year", "سنوي")].to_vec()
+    let gran_html: str = ""
+    for i in 0..gran_defs.len() {
+        let (gkey, glbl): (str, str) = gran_defs.get(i) ?? ("auto", "تلقائي")
+        let on: str = if gkey == gran { " style=\"border-color:var(--cyan);color:var(--void);background:var(--cyan)\"" } else { " style=\"border-color:var(--b);color:var(--t3)\"" }
+        let ghref: str = "/dashboard?range=$range_key&gran=$gkey"
+        gran_html.push("<a href=\"$ghref\" class=\"ar gran-btn\"$on>$glbl</a>")
+    }
+    let eff_gran_lbl: str = if gran == "auto" || gran.len() == 0 {
+        let m2: str = if eff_gran == "day" { "يومي" } else if eff_gran == "week" { "أسبوعي" } else if eff_gran == "15d" { "نصف شهري" } else if eff_gran == "month" { "شهري" } else if eff_gran == "quarter" { "ربع سنوي" } else { "سنوي" }
+        " <span class=\"mono\" style=\"font-size:.55rem;color:var(--t4)\">($m2)</span>"
+    } else {
+        ""
+    }
+    let down_ic: str = icon("download")
+    s.push("<div class=\"card\" style=\"margin-bottom:20px\"><div class=\"card-h\"><div class=\"card-t\">تحليل التدفق المالي</div><span class=\"panel-badge\">$m_label</span></div>\n<div class=\"flow-toolbar\">\n<div class=\"an-ranges\">$ranges_html</div>\n<div class=\"gran-picker\"><span class=\"mono\" style=\"font-size:.58rem;letter-spacing:2px;color:var(--t4)\">دقة العرض:</span>$gran_html$eff_gran_lbl</div>\n<div style=\"display:flex;align-items:center;gap:8px\">\n<div class=\"flow-opts\">\n<button type=\"button\" class=\"ar\" onclick=\"tfFlowOpts()\">خيارات ▾</button>\n<div class=\"flow-opts-pop\" id=\"flowOpts\">\n<label><input type=\"checkbox\" checked onchange=\"tfFlowOpt('flowPred', this.checked)\"> <span class=\"ar\">التوقعات</span></label>\n<label><input type=\"checkbox\" onchange=\"tfFlowOpt('flowCeiling', this.checked)\"> <span class=\"ar\">سقف الميزانية</span></label>\n<label><input type=\"checkbox\" onchange=\"tfFlowOpt('flowAvg', this.checked)\"> <span class=\"ar\">خطوط المتوسط</span></label>\n<label><input type=\"checkbox\" onchange=\"tfFlowOpt('flowBrush', this.checked)\"> <span class=\"ar\">شريط التكبير</span></label>\n<label><input type=\"checkbox\" onchange=\"tfFlowOpt('flowDots', this.checked)\"> <span class=\"ar\">نقاط البيانات</span></label>\n<label><input type=\"checkbox\" onchange=\"tfFlowOpt('flowPeaks', this.checked)\"> <span class=\"ar\">إبراز الذروات</span></label>\n<div class=\"curve-row\"><span class=\"ar\" style=\"font-size:.72rem\">نوع المنحنى</span><select id=\"flowCurve\" onchange=\"tfFlowCurve(this.value)\"><option value=\"monotone\">ناعم</option><option value=\"linear\">خطي</option><option value=\"step\">درجي</option></select></div>\n</div>\n</div>\n<button type=\"button\" class=\"btn btn-sm\" onclick=\"tfExportFlowCsv()\"$down_ic تصدير</button>\n</div>\n</div>\n<div class=\"an-custom\" id=\"flowCustomRange\" data-gran=\"$gran\" style=\"display:none\">\n<input type=\"date\" id=\"fcrFrom\" placeholder=\"من\">\n<span class=\"mono\">←</span>\n<input type=\"date\" id=\"fcrTo\" placeholder=\"إلى\">\n<button type=\"button\" onclick=\"tfFlowApplyCustom()\">تطبيق</button>\n</div>\n<div style=\"display:flex;flex-direction:column;gap:14px\">\n$flow_stats\n<div>$flow_svg</div>\n<div class=\"chart-legend flow-legend\">\n<span class=\"legend-it\" id=\"flg-income\" onclick=\"tfFlowSeries('income')\"><span class=\"cat-dot\" style=\"background:var(--green)\"></span> دخل</span>\n<span class=\"legend-it\" id=\"flg-expense\" onclick=\"tfFlowSeries('expense')\"><span class=\"cat-dot\" style=\"background:var(--red)\"></span> مصروف</span>\n<span class=\"legend-it\" id=\"flg-net\" onclick=\"tfFlowSeries('net')\"><span class=\"cat-dot\" style=\"background:var(--amber)\"></span> صافي</span>\n<span class=\"legend-it\" id=\"flg-cumulative\" onclick=\"tfFlowSeries('cumulative')\"><span class=\"cat-dot\" style=\"background:var(--cyan)\"></span> تراكمي</span>\n</div>\n<div class=\"mono\" style=\"font-size:.55rem;color:var(--t4);text-align:center\">انقر أي فترة في المخطط لعرض معاملاتها • نقر مزدوج = إعادة ضبط التكبير</div>\n</div>\n")
+    // بيانات CSV خفية
+    s.push("<table id=\"flowCsvData\" style=\"display:none\">\n")
+    for i in 0..buckets.len() {
+        let b: FlowBucket = buckets.get(i) ?? FlowBucket { label: "", date: "", from_date: "", to_date: "", income_cents: 0, expense_cents: 0, net_cents: 0, cumulative_cents: 0 }
+        let binc: str = cents_json(b.income_cents)
+        let bexp: str = cents_json(b.expense_cents)
+        let bnet: str = cents_json(b.net_cents)
+        let bcum: str = cents_json(b.cumulative_cents)
+        let blbl: str = esc(b.label)
+        s.push("<tr><td>$blbl</td><td>$binc</td><td>$bexp</td><td>$bnet</td><td>$bcum</td></tr>\n")
+    }
+    s.push("</table>\n")
     // مقارنة الفئات (أشرطة) + التصنيفات (دونات)
     let donut_segs: std.Vec<DonutSeg> = category_donut_data(uid, m_start)?
     let donut_svg: str = svg_donut(donut_segs)
@@ -877,5 +927,468 @@ fn sankey_svg_html(nodes: std.Vec<SankeyNode>, links: std.Vec<SankeyLink>) -> st
         s.push("<rect x=\"$nx_s\" y=\"$ny_s\" width=\"14\" height=\"$nh_s\" fill=\"${nd.color}\" stroke=\"none\"/>")
     }
     s.push("</svg>")
+    s
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// تحليل التدفق المالي المتقدم (AdvancedFlowChart) — فترات + دقة + خيارات + إحصاءات.
+// ─────────────────────────────────────────────────────────────────────────────
+
+pub struct FlowDay {
+    pub date: str,
+    pub income_cents: i64,
+    pub expense_cents: i64,
+}
+
+pub struct FlowBucket {
+    pub label: str,
+    pub date: str,
+    pub from_date: str,
+    pub to_date: str,
+    pub income_cents: i64,
+    pub expense_cents: i64,
+    pub net_cents: i64,
+    pub cumulative_cents: i64,
+}
+
+@derive(sql.Row)
+struct FlowDayRow {
+    d: str,
+    income_cents: i64,
+    expense_cents: i64,
+}
+
+/// السلسلة اليومية للفترة (دخل/مصروف لكل يوم ذي حركة).
+fn flow_daily_series(uid: i64, start: str, end: str) -> std.Vec<FlowDay> needs { sql.Db } fails { sql.Error } {
+    let rows: std.Vec<FlowDayRow> = sql.query_as<FlowDayRow>(
+        "SELECT substr(transaction_date, 1, 10) AS d, COALESCE(SUM(CASE WHEN type = 'income' THEN amount_cents ELSE 0 END), 0) AS income_cents, COALESCE(SUM(CASE WHEN type = 'expense' THEN amount_cents ELSE 0 END), 0) AS expense_cents FROM transactions WHERE user_id = ? AND deleted_at IS NULL AND transaction_date >= ? AND transaction_date <= ? GROUP BY d ORDER BY d",
+        [sql.int(uid), sql.text(start), sql.text(end)],
+    )?
+    let out: std.Vec<FlowDay> = std.Vec.new()
+    for i in 0..rows.len() {
+        let r: FlowDayRow = rows.get(i) ?? FlowDayRow { d: "", income_cents: 0, expense_cents: 0 }
+        out.push(FlowDay { date: r.d.clone(), income_cents: r.income_cents, expense_cents: r.expense_cents })
+    }
+    out
+}
+
+/// دقة تلقائية حسب عدد النقاط (autoGranularity في الأصل).
+fn flow_auto_granularity(count: u64) -> str {
+    if count <= 45 {
+        "day"
+    } else if count <= 140 {
+        "week"
+    } else if count <= 420 {
+        "month"
+    } else {
+        "year"
+    }
+}
+
+fn flow_day_num(ds: str) -> i64 {
+    let parts: std.Vec<str> = ds.split("-")
+    let y: i64 = std.num.parse_i64(parts.get(0) ?? "2026") ?? 2026
+    let m: i64 = std.num.parse_i64(parts.get(1) ?? "1") ?? 1
+    let d: i64 = std.num.parse_i64(parts.get(2) ?? "1") ?? 1
+    y * 10000 + m * 100 + d
+}
+
+fn flow_week_start_key(ds: str) -> str {
+    // بداية الأسبوع (الأحد) بمفتاح yyyymmdd
+    let days_in_month_arr: std.Vec<u32> = [31u32, 28u32, 31u32, 30u32, 31u32, 30u32, 31u32, 31u32, 30u32, 31u32, 30u32, 31u32].to_vec()
+    let parts: std.Vec<str> = ds.split("-")
+    let y: i64 = std.num.parse_i64(parts.get(0) ?? "2026") ?? 2026
+    let m: i64 = std.num.parse_i64(parts.get(1) ?? "1") ?? 1
+    let d: i64 = std.num.parse_i64(parts.get(2) ?? "1") ?? 1
+    // تراجع حتى الأحد (getDay()==0) — تقدير بسيط: يوم جوليان
+    let jdn: i64 = y * 365 + y / 4 - y / 100 + y / 400 + (153 * (m - 3) + 2) / 5 + d + 1721119
+    let dow: i64 = (jdn + 1) % 7
+    let back: i64 = jdn - dow
+    let z: i64 = back - 1721119
+    let alpha: i64 = (100 * z + 3) / 3652425
+    let a2: i64 = z + alpha - alpha / 4
+    let b: i64 = a2 + 1524
+    let c: i64 = (100 * b - 3) / 3652425
+    let d2: i64 = b - 36525 * c - c / 4
+    let mo: i64 = (5 * d2 - 3) / 153
+    let dy: i64 = d2 - (153 * mo + 2) / 5
+    let mm: i64 = if mo < 10 { mo + 3 } else { mo - 9 }
+    let yy: i64 = if mm <= 2 { c - 1 } else { c }
+    "y$yy-m$mm-d$dy"
+}
+
+fn flow_bucket_key(ds: str, gran: str) -> str {
+    if gran == "week" {
+        return flow_week_start_key(ds)
+    }
+    if gran == "15d" {
+        let parts: std.Vec<str> = ds.split("-")
+        let y: str = parts.get(0) ?? "2026"
+        let m: str = parts.get(1) ?? "01"
+        let d: i64 = std.num.parse_i64(parts.get(2) ?? "1") ?? 1
+        if d <= 15 {
+            return "$y-$m-A"
+        }
+        return "$y-$m-B"
+    }
+    if gran == "month" {
+        let parts: std.Vec<str> = ds.split("-")
+        let y: str = parts.get(0) ?? "2026"
+        let m: str = parts.get(1) ?? "01"
+        return "$y-$m"
+    }
+    if gran == "quarter" {
+        let parts: std.Vec<str> = ds.split("-")
+        let y: str = parts.get(0) ?? "2026"
+        let m: i64 = std.num.parse_i64(parts.get(1) ?? "1") ?? 1
+        let q: i64 = (m - 1) / 3 + 1
+        return "$y-Q$q"
+    }
+    if gran == "year" {
+        let parts: std.Vec<str> = ds.split("-")
+        return parts.get(0) ?? "2026"
+    }
+    ds.clone()
+}
+
+fn flow_bucket_label(ds: str, gran: str) -> str {
+    let parts: std.Vec<str> = ds.split("-")
+    let y: str = parts.get(0) ?? "2026"
+    let m_u: u32 = (std.num.parse_u64(parts.get(1) ?? "1") ?? 1).to_u32()
+    let d: i64 = std.num.parse_i64(parts.get(2) ?? "1") ?? 1
+    let mname: str = ar_month_short(m_u)
+    if gran == "day" || gran == "week" {
+        return "$d $mname"
+    }
+    if gran == "15d" {
+        if d <= 15 {
+            return "1-15 $mname"
+        }
+        return "16-31 $mname"
+    }
+    if gran == "month" {
+        return "$mname $y"
+    }
+    if gran == "quarter" {
+        let m2: i64 = m_u.to_i64()
+        let q: i64 = (m2 - 1) / 3 + 1
+        return "ر$q $y"
+    }
+    y.clone()
+}
+
+/// تجميع السلسلة اليومية حسب الدقة (bucketSeries في الأصل).
+fn flow_bucket_series(days: std.Vec<FlowDay>, gran: str) -> std.Vec<FlowBucket> {
+    let inc_m: std.Map<str, i64> = std.Map.new()
+    let exp_m: std.Map<str, i64> = std.Map.new()
+    let date_m: std.Map<str, str> = std.Map.new()
+    let to_m: std.Map<str, str> = std.Map.new()
+    let order: std.Vec<str> = std.Vec.new()
+    for i in 0..days.len() {
+        let r: FlowDay = days.get(i) ?? FlowDay { date: "", income_cents: 0, expense_cents: 0 }
+        let key: str = flow_bucket_key(r.date, gran)
+        let seen: i64 = inc_m.get(key) ?? -999999
+        if seen == -999999 {
+            order.push(key.clone())
+            inc_m.insert(key.clone(), r.income_cents)
+            exp_m.insert(key.clone(), r.expense_cents)
+            date_m.insert(key.clone(), r.date.clone())
+            to_m.insert(key.clone(), r.date.clone())
+        } else {
+            inc_m.insert(key.clone(), seen + r.income_cents)
+            exp_m.insert(key.clone(), (exp_m.get(key) ?? 0) + r.expense_cents)
+            to_m.insert(key.clone(), r.date.clone())
+        }
+    }
+    let out: std.Vec<FlowBucket> = std.Vec.new()
+    let running: i64 = 0
+    for i in 0..order.len() {
+        let key: str = order.get(i) ?? ""
+        let inc: i64 = inc_m.get(key) ?? 0
+        let exp: i64 = exp_m.get(key) ?? 0
+        let dt: str = date_m.get(key) ?? ""
+        let dt_to: str = to_m.get(key) ?? dt
+        let lbl: str = flow_bucket_label(dt, gran)
+        running += inc - exp
+        out.push(FlowBucket { label: lbl, date: dt.clone(), from_date: dt, to_date: dt_to, income_cents: inc, expense_cents: exp, net_cents: inc - exp, cumulative_cents: running })
+    }
+    out
+}
+
+/// مسار سلسلة بإحدى درجات الانحناء الثلاث (ناعم/خطي/درجي).
+fn flow_series_path(pts: std.Vec<(f64, f64)>, curve: str) -> str {
+    let d: str = ""
+    for i in 0..pts.len() {
+        let p: (f64, f64) = pts.get(i) ?? (0.0, 0.0)
+        let (x, y): (f64, f64) = p
+        let x_s: str = f2(x)
+        let y_s: str = f2(y)
+        if i == 0 {
+            d.push("M $x_s $y_s")
+        } else if curve == "linear" {
+            d.push(" L $x_s $y_s")
+        } else if curve == "step" {
+            let prev: (f64, f64) = pts.get(i - 1) ?? (0.0, 0.0)
+            let (px, _py): (f64, f64) = prev
+            let px_s: str = f2(px)
+            d.push(" H $x_s V $y_s")
+        } else {
+            let prev: (f64, f64) = pts.get(i - 1) ?? (0.0, 0.0)
+            let (px, py): (f64, f64) = prev
+            let mx: f64 = (px + x) / 2.0
+            let mx_s: str = f2(mx)
+            let my_s: str = f2(py)
+            d.push(" Q $mx_s $my_s $x_s $y_s")
+        }
+    }
+    d
+}
+
+/// مخطط التدفق المتقدم: 4 سلاسل + مساحات صافي/تراكمي + خيارات + فرشاة.
+fn advanced_flow_chart_html(buckets: std.Vec<FlowBucket>, show_pred: bool, gran: str) -> str {
+    if buckets.len() == 0 {
+        return "<div class=\"mono empty-line\">// لا توجد معاملات في هذه الفترة //</div>"
+    }
+    let w: f64 = 640.0
+    let h: f64 = 320.0
+    let pad_l: f64 = 44.0
+    let pad_t: f64 = 14.0
+    let plot_b: f64 = 250.0
+    let plot_h: f64 = plot_b - pad_t
+    let n: u64 = buckets.len()
+    let step: f64 = if n > 1 { (w - pad_l - 20.0) / (n - 1).to_f64() } else { 0.0 }
+    // مقياس رأسي على أكبر قيمة مطلقة
+    let max_v_work: i64 = 1
+    for i in 0..buckets.len() {
+        let b: FlowBucket = buckets.get(i) ?? FlowBucket { label: "", date: "", from_date: "", to_date: "", income_cents: 0, expense_cents: 0, net_cents: 0, cumulative_cents: 0 }
+        if b.income_cents > max_v_work {
+            max_v_work = b.income_cents
+        }
+        if b.expense_cents > max_v_work {
+            max_v_work = b.expense_cents
+        }
+        if b.net_cents > max_v_work {
+            max_v_work = b.net_cents
+        }
+        if b.cumulative_cents > max_v_work {
+            max_v_work = b.cumulative_cents
+        }
+        if -b.net_cents > max_v_work {
+            max_v_work = -b.net_cents
+        }
+    }
+    let max_v: i64 = max_v_work
+    let min_v: i64 = 0
+    for i in 0..buckets.len() {
+        let b: FlowBucket = buckets.get(i) ?? FlowBucket { label: "", date: "", from_date: "", to_date: "", income_cents: 0, expense_cents: 0, net_cents: 0, cumulative_cents: 0 }
+        if b.net_cents < min_v {
+            min_v = b.net_cents
+        }
+    }
+    let span: i64 = max_v - min_v
+    if span <= 0 {
+        min_v = 0
+    }
+    let y0: f64 = if min_v < 0 { pad_t + plot_h * max_v.to_f64() / span.to_f64() } else { plot_b }
+    let sy: f64 = if span > 0 { plot_h / span.to_f64() } else { 1.0 }
+    let w_s: str = "640"
+    let h_s: str = "320"
+    let s: str = "<svg viewBox=\"0 0 $w_s $h_s\" style=\"width:100%;height:auto;display:block\" id=\"flowAdvSvg\">"
+    // تعريفات التدرجات
+    s.push("<defs><linearGradient id=\"netGrad\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0%\" stop-color=\"#ffb74d\" stop-opacity=\"0.25\"/><stop offset=\"100%\" stop-color=\"#ffb74d\" stop-opacity=\"0.02\"/></linearGradient><linearGradient id=\"cumGrad\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0%\" stop-color=\"#00d4ff\" stop-opacity=\"0.22\"/><stop offset=\"100%\" stop-color=\"#00d4ff\" stop-opacity=\"0.02\"/></linearGradient></defs>")
+    // شبكة + محاور
+    let gi: i64 = 0
+    while gi <= 4 {
+        let gy: f64 = pad_t + plot_h - plot_h * gi.to_f64() / 4.0
+        let gy_s: str = f2(gy)
+        s.push("<line x1=\"44\" y1=\"$gy_s\" x2=\"620\" y2=\"$gy_s\" stroke=\"var(--b)\" stroke-dasharray=\"3 3\" stroke-width=\"1\"/>")
+        let axis_v: i64 = min_v + span * gi / 4
+        let axis_lbl: i64 = axis_v / 100
+        s.push("<text x=\"40\" y=\"$gy_s\" fill=\"var(--t4)\" font-size=\"9\" text-anchor=\"end\" font-family=\"'Share Tech Mono',monospace\">$axis_lbl</text>")
+        gi += 1
+    }
+    // جمع النقاط لكل سلسلة
+    let income_pts: std.Vec<(f64, f64)> = std.Vec.new()
+    let expense_pts: std.Vec<(f64, f64)> = std.Vec.new()
+    let net_pts: std.Vec<(f64, f64)> = std.Vec.new()
+    let cum_pts: std.Vec<(f64, f64)> = std.Vec.new()
+    let labels: std.Vec<str> = std.Vec.new()
+    for i in 0..buckets.len() {
+        let b: FlowBucket = buckets.get(i) ?? FlowBucket { label: "", date: "", from_date: "", to_date: "", income_cents: 0, expense_cents: 0, net_cents: 0, cumulative_cents: 0 }
+        income_pts.push(((pad_l + step * (i).to_f64()), (plot_b - (b.income_cents - min_v).to_f64() * sy)))
+        expense_pts.push(((pad_l + step * (i).to_f64()), (plot_b - (b.expense_cents - min_v).to_f64() * sy)))
+        net_pts.push(((pad_l + step * (i).to_f64()), (plot_b - (b.net_cents - min_v).to_f64() * sy)))
+        cum_pts.push(((pad_l + step * (i).to_f64()), (plot_b - (b.cumulative_cents - min_v).to_f64() * sy)))
+        labels.push(b.label.clone())
+    }
+    // منحنيات النوع الثلاثة
+    let curves: std.Vec<str> = ["monotone".clone(), "linear".clone(), "step".clone()].to_vec()
+    let ci: u64 = 0
+    while ci < 3 {
+        let curve: str = curves.get(ci) ?? "monotone"
+        let disp: str = if ci == 0 { "block" } else { "none" }
+        s.push("<g id=\"fcurve-$curve\" style=\"display:$disp\">")
+        // مساحتا صافي/تراكمي
+        let net_path: str = flow_series_path(net_pts, curve)
+        let cum_path: str = flow_series_path(cum_pts, curve)
+        let y0_s: str = f2(y0)
+        s.push("<g id=\"fser-net\"><path d=\"$net_path L ${f2((pad_l + step * (n - 1).to_f64()))} $y0_s L ${f2(pad_l)} $y0_s Z\" fill=\"url(#netGrad)\" stroke=\"none\"/><path d=\"$net_path\" fill=\"none\" stroke=\"#ffb74d\" stroke-width=\"2\"/></g>")
+        s.push("<g id=\"fser-cumulative\"><path d=\"$cum_path L ${f2((pad_l + step * (n - 1).to_f64()))} $y0_s L ${f2(pad_l)} $y0_s Z\" fill=\"url(#cumGrad)\" stroke=\"none\"/><path d=\"$cum_path\" fill=\"none\" stroke=\"#00d4ff\" stroke-width=\"2\"/></g>")
+        let inc_path: str = flow_series_path(income_pts, curve)
+        let exp_path: str = flow_series_path(expense_pts, curve)
+        s.push("<g id=\"fser-income\"><path d=\"$inc_path\" fill=\"none\" stroke=\"#00e676\" stroke-width=\"1.8\"/></g>")
+        s.push("<g id=\"fser-expense\"><path d=\"$exp_path\" fill=\"none\" stroke=\"#ff5c5c\" stroke-width=\"1.8\"/></g>")
+        s.push("</g>")
+        ci += 1
+    }
+    // نقاط البيانات
+    s.push("<g id=\"flowDots\" style=\"display:none\">")
+    for i in 0..buckets.len() {
+        let b: FlowBucket = buckets.get(i) ?? FlowBucket { label: "", date: "", from_date: "", to_date: "", income_cents: 0, expense_cents: 0, net_cents: 0, cumulative_cents: 0 }
+        let x_s: str = f2((pad_l + step * (i).to_f64()))
+        let yi_s: str = f2((plot_b - (b.income_cents - min_v).to_f64() * sy))
+        let ye_s: str = f2((plot_b - (b.expense_cents - min_v).to_f64() * sy))
+        let yn_s: str = f2((plot_b - (b.net_cents - min_v).to_f64() * sy))
+        s.push("<circle cx=\"$x_s\" cy=\"$yi_s\" r=\"2.2\" fill=\"#00e676\"/>")
+        s.push("<circle cx=\"$x_s\" cy=\"$ye_s\" r=\"2.2\" fill=\"#ff5c5c\"/>")
+        s.push("<circle cx=\"$x_s\" cy=\"$yn_s\" r=\"2.2\" fill=\"#ffb74d\"/>")
+    }
+    s.push("</g>")
+    // إبراز الذروات (أعلى دخل/أعلى مصروف)
+    let peak_i: i64 = 0
+    let peak_e: i64 = 0
+    for i in 0..buckets.len() {
+        let b: FlowBucket = buckets.get(i) ?? FlowBucket { label: "", date: "", from_date: "", to_date: "", income_cents: 0, expense_cents: 0, net_cents: 0, cumulative_cents: 0 }
+        let bi: FlowBucket = buckets.get(peak_i.to_u64()) ?? FlowBucket { label: "", date: "", from_date: "", to_date: "", income_cents: 0, expense_cents: 0, net_cents: 0, cumulative_cents: 0 }
+        let be: FlowBucket = buckets.get(peak_e.to_u64()) ?? FlowBucket { label: "", date: "", from_date: "", to_date: "", income_cents: 0, expense_cents: 0, net_cents: 0, cumulative_cents: 0 }
+        if b.income_cents > bi.income_cents {
+            peak_i = i.to_i64()
+        }
+        if b.expense_cents > be.expense_cents {
+            peak_e = i.to_i64()
+        }
+    }
+    let bp_i: FlowBucket = buckets.get(peak_i.to_u64()) ?? FlowBucket { label: "", date: "", from_date: "", to_date: "", income_cents: 0, expense_cents: 0, net_cents: 0, cumulative_cents: 0 }
+    let bp_e: FlowBucket = buckets.get(peak_e.to_u64()) ?? FlowBucket { label: "", date: "", from_date: "", to_date: "", income_cents: 0, expense_cents: 0, net_cents: 0, cumulative_cents: 0 }
+    s.push("<g id=\"flowPeaks\" style=\"display:none\">")
+    let pxi_s: str = f2(pad_l + step * peak_i.to_f64())
+    let pyi_s: str = f2((plot_b - (bp_i.income_cents - min_v).to_f64() * sy))
+    s.push("<circle cx=\"$pxi_s\" cy=\"$pyi_s\" r=\"9\" fill=\"#00e676\" opacity=\"0.25\"/><circle cx=\"$pxi_s\" cy=\"$pyi_s\" r=\"4\" fill=\"#00e676\"/>")
+    let pxe_s: str = f2(pad_l + step * peak_e.to_f64())
+    let pye_s: str = f2((plot_b - (bp_e.expense_cents - min_v).to_f64() * sy))
+    s.push("<circle cx=\"$pxe_s\" cy=\"$pye_s\" r=\"9\" fill=\"#ff5c5c\" opacity=\"0.25\"/><circle cx=\"$pxe_s\" cy=\"$pye_s\" r=\"4\" fill=\"#ff5c5c\"/>")
+    s.push("</g>")
+    // خطوط المتوسط
+    let avg_inc: i64 = 0
+    let avg_exp: i64 = 0
+    for i in 0..buckets.len() {
+        let b: FlowBucket = buckets.get(i) ?? FlowBucket { label: "", date: "", from_date: "", to_date: "", income_cents: 0, expense_cents: 0, net_cents: 0, cumulative_cents: 0 }
+        avg_inc += b.income_cents
+        avg_exp += b.expense_cents
+    }
+    avg_inc = avg_inc / n.to_i64()
+    avg_exp = avg_exp / n.to_i64()
+    let avg_y: str = f2((plot_b - (avg_exp - min_v).to_f64() * sy))
+    let ceil_v: i64 = bp_e.expense_cents * 12 / 10
+    let ceil_y: str = f2((plot_b - (ceil_v - min_v).to_f64() * sy))
+    s.push("<g id=\"flowAvg\" style=\"display:none\"><line x1=\"44\" y1=\"$avg_y\" x2=\"620\" y2=\"$avg_y\" stroke=\"#00d4ff\" stroke-width=\"1\" stroke-dasharray=\"6 4\" opacity=\"0.7\"/></g>")
+    s.push("<g id=\"flowCeiling\" style=\"display:none\"><line x1=\"44\" y1=\"$ceil_y\" x2=\"620\" y2=\"$ceil_y\" stroke=\"#ff5c5c\" stroke-width=\"1\" stroke-dasharray=\"2 4\" opacity=\"0.6\"/></g>")
+    // التوقعات (امتداد صافي/تراكمي لثلاث فترات)
+    if show_pred && buckets.len() >= 2 {
+        let last: FlowBucket = buckets.get(n - 1) ?? FlowBucket { label: "", date: "", from_date: "", to_date: "", income_cents: 0, expense_cents: 0, net_cents: 0, cumulative_cents: 0 }
+        let prev: FlowBucket = buckets.get(n - 2) ?? FlowBucket { label: "", date: "", from_date: "", to_date: "", income_cents: 0, expense_cents: 0, net_cents: 0, cumulative_cents: 0 }
+        let slope: i64 = last.net_cents - prev.net_cents
+        let pred_pts_n: std.Vec<(f64, f64)> = std.Vec.new()
+        let pred_pts_c: std.Vec<(f64, f64)> = std.Vec.new()
+        pred_pts_n.push(((pad_l + step * (n - 1).to_f64()), (plot_b - (last.net_cents - min_v).to_f64() * sy)))
+        pred_pts_c.push(((pad_l + step * (n - 1).to_f64()), (plot_b - (last.cumulative_cents - min_v).to_f64() * sy)))
+        let pn: i64 = last.net_cents
+        let pc: i64 = last.cumulative_cents
+        let pi: u64 = 1
+        while pi <= 3 {
+            pn += slope
+            pc += slope
+            pred_pts_n.push(((pad_l + step * (n - 1 + pi).to_f64()), (plot_b - (pn - min_v).to_f64() * sy)))
+            pred_pts_c.push(((pad_l + step * (n - 1 + pi).to_f64()), (plot_b - (pc - min_v).to_f64() * sy)))
+            pi += 1
+        }
+        let pn_path: str = flow_series_path(pred_pts_n, "linear")
+        let pc_path: str = flow_series_path(pred_pts_c, "linear")
+        s.push("<g id=\"flowPred\"><path d=\"$pn_path\" fill=\"none\" stroke=\"#ffb74d\" stroke-width=\"1.6\" stroke-dasharray=\"4 4\" opacity=\"0.8\"/><path d=\"$pc_path\" fill=\"none\" stroke=\"#00d4ff\" stroke-width=\"1.6\" stroke-dasharray=\"4 4\" opacity=\"0.8\"/></g>")
+    } else {
+        s.push("<g id=\"flowPred\" style=\"display:none\"></g>")
+    }
+    // فرشاة التكبير (شريط مصغّر أسفل الرسم)
+    s.push("<g id=\"flowBrush\" style=\"display:none\">")
+    let brush_pts: std.Vec<(f64, f64)> = std.Vec.new()
+    for i in 0..buckets.len() {
+        let b: FlowBucket = buckets.get(i) ?? FlowBucket { label: "", date: "", from_date: "", to_date: "", income_cents: 0, expense_cents: 0, net_cents: 0, cumulative_cents: 0 }
+        brush_pts.push((pad_l + (w - pad_l - 20.0) * i.to_f64() / if n > 1 { (n - 1).to_f64() } else { 1.0 }, 278.0 - b.net_cents.to_f64() * sy * 0.1))
+    }
+    let brush_path: str = flow_series_path(brush_pts, "monotone")
+    s.push("<line x1=\"44\" y1=\"278\" x2=\"620\" y2=\"278\" stroke=\"var(--b)\" stroke-width=\"1\"/><path d=\"$brush_path\" fill=\"none\" stroke=\"#ffb74d\" stroke-width=\"1.4\" opacity=\"0.7\"/></g>")
+    // نقاط النقر + تسميات المحور
+    let lbl_step: u64 = if n > 8 { n / 8 } else { 1 }
+    for i in 0..buckets.len() {
+        let b: FlowBucket = buckets.get(i) ?? FlowBucket { label: "", date: "", from_date: "", to_date: "", income_cents: 0, expense_cents: 0, net_cents: 0, cumulative_cents: 0 }
+        let x_s: str = f2((pad_l + step * (i).to_f64()))
+        let inc_t: str = fmt_mad(b.income_cents)
+        let exp_t: str = fmt_mad(b.expense_cents)
+        let fd: str = esc(b.from_date)
+        let td: str = esc(b.to_date)
+        let lbl: str = esc(b.label)
+        s.push("<rect x=\"${f2((pad_l + step * (i).to_f64()) - step / 2.0)}\" y=\"$pad_t\" width=\"${f2(if step > 1.0 { step } else { 12.0 })}\" height=\"${f2(plot_h)}\" fill=\"transparent\" style=\"cursor:pointer\" data-tip=\"$lbl<br>دخل: $inc_t MAD<br>مصروف: $exp_t MAD\" onclick=\"tfDrillRange('$fd','$td','$gran')\"/>")
+        if i % lbl_step == 0 || i == n - 1 {
+            let ly_s: str = "266"
+            s.push("<text x=\"$x_s\" y=\"$ly_s\" fill=\"var(--t4)\" font-size=\"9\" text-anchor=\"middle\" font-family=\"'Share Tech Mono',monospace\">$lbl</text>")
+        }
+    }
+    s.push("</svg>")
+    s
+}
+
+/// بطاقات إحصاءات التدفق الست (FlowStatsRow).
+fn flow_stats_row(buckets: std.Vec<FlowBucket>) -> str {
+    if buckets.len() == 0 {
+        return ""
+    }
+    let n: i64 = buckets.len().to_i64()
+    let inc_t: i64 = 0
+    let exp_t: i64 = 0
+    let peak_i: i64 = 0
+    let peak_e: i64 = 0
+    for i in 0..buckets.len() {
+        let b: FlowBucket = buckets.get(i) ?? FlowBucket { label: "", date: "", from_date: "", to_date: "", income_cents: 0, expense_cents: 0, net_cents: 0, cumulative_cents: 0 }
+        inc_t += b.income_cents
+        exp_t += b.expense_cents
+        let bi: FlowBucket = buckets.get(peak_i.to_u64()) ?? FlowBucket { label: "", date: "", from_date: "", to_date: "", income_cents: 0, expense_cents: 0, net_cents: 0, cumulative_cents: 0 }
+        let be: FlowBucket = buckets.get(peak_e.to_u64()) ?? FlowBucket { label: "", date: "", from_date: "", to_date: "", income_cents: 0, expense_cents: 0, net_cents: 0, cumulative_cents: 0 }
+        if b.income_cents > bi.income_cents {
+            peak_i = i.to_i64()
+        }
+        if b.expense_cents > be.expense_cents {
+            peak_e = i.to_i64()
+        }
+    }
+    let net_t: i64 = inc_t - exp_t
+    let avg_e: i64 = exp_t / n
+    let bp_i: FlowBucket = buckets.get(peak_i.to_u64()) ?? FlowBucket { label: "", date: "", from_date: "", to_date: "", income_cents: 0, expense_cents: 0, net_cents: 0, cumulative_cents: 0 }
+    let bp_e: FlowBucket = buckets.get(peak_e.to_u64()) ?? FlowBucket { label: "", date: "", from_date: "", to_date: "", income_cents: 0, expense_cents: 0, net_cents: 0, cumulative_cents: 0 }
+    let net_color: str = if net_t >= 0 { "var(--green)" } else { "var(--red)" }
+    let s: str = "<div style=\"display:grid;grid-template-columns:repeat(6,1fr);gap:8px\">"
+    let cards: std.Vec<(str, str, str, str)> = [
+        ("دخل الفترة", fmt_mad(inc_t), "var(--green)", ""),
+        ("مصروف الفترة", fmt_mad(exp_t), "var(--red)", ""),
+        ("الصافي", fmt_mad(net_t), net_color, ""),
+        ("متوسط المصروف", fmt_mad(avg_e), "var(--cyan)", ""),
+        ("أعلى مصروف", fmt_mad(bp_e.expense_cents), "var(--red)", bp_e.label.clone()),
+        ("أعلى دخل", fmt_mad(bp_i.income_cents), "var(--green)", bp_i.label.clone()),
+    ].to_vec()
+    for i in 0..cards.len() {
+        let (lbl, val, color, sub): (str, str, str, str) = cards.get(i) ?? ("", "", "", "")
+        let sub_html: str = if sub.len() > 0 { "<div class=\"mono\" style=\"font-size:.55rem;color:var(--t4);margin-top:2px\">$sub</div>" } else { "" }
+        s.push("<div style=\"border:1px solid color-mix(in srgb,$color 25%,transparent);background:color-mix(in srgb,$color 4%,transparent);padding:10px;text-align:center\"><div class=\"ar\" style=\"font-size:.68rem;color:var(--t3)\">$lbl</div><div class=\"mono\" style=\"font-size:.85rem;font-weight:700;color:$color;margin-top:4px\">$val <small style=\"font-size:.55rem;color:var(--t4)\">MAD</small></div>$sub_html</div>")
+    }
+    s.push("</div>")
     s
 }

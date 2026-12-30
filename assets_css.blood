@@ -875,6 +875,21 @@ svg.chart text { font-family: "Share Tech Mono", monospace; }
 .pending-countdown { display: inline-flex; align-items: center; gap: 4px; border: 1px solid rgba(255,193,7,.3); padding: 4px 8px; font-size: .55rem; color: var(--t3); }
 .pending-countdown.urgent { border-color: rgba(255,92,92,.55); color: var(--red); background: rgba(255,92,92,.08); }
 
+.flow-toolbar { display: flex; flex-direction: column; gap: 12px; padding: 14px; border-bottom: 1px solid var(--b); }
+.gran-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.gran-btn { border: 1px solid; padding: 4px 10px; font-size: .7rem; font-weight: 600; text-decoration: none; }
+.gran-btn:hover { filter: brightness(1.15); }
+.flow-opts { position: relative; }
+.flow-opts > button { border: 1px solid var(--b); background: var(--card); color: var(--t3); font-size: .68rem; font-weight: 600; padding: 6px 10px; cursor: pointer; }
+.flow-opts > button:hover { color: var(--t1); }
+.flow-opts-pop { position: absolute; top: calc(100% + 8px); inset-inline-end: 0; width: 260px; background: var(--card); border: 1px solid var(--b); padding: 12px; display: none; flex-direction: column; gap: 8px; z-index: 30; box-shadow: var(--shadow); }
+.flow-opts-pop label { display: flex; align-items: center; gap: 8px; font-size: .72rem; color: var(--t2); cursor: pointer; padding: 6px 8px; border: 1px solid var(--b); background: var(--card2); }
+.flow-opts-pop label:hover { background: rgba(255,255,255,.04); }
+.flow-opts-pop input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--green); }
+.flow-opts-pop .curve-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border: 1px solid var(--b); background: var(--card2); }
+.flow-opts-pop .curve-row select { background: var(--card); border: 1px solid var(--b); color: var(--t2); font-size: .68rem; padding: 4px 6px; outline: none; font-family: inherit; }
+.flow-legend .legend-it { cursor: pointer; user-select: none; }
+.flow-legend .legend-it:hover { filter: brightness(1.2); }
 .fh-grid { display: grid; gap: 20px; grid-template-columns: 1fr; }
 @media (min-width: 1024px) { .fh-grid { grid-template-columns: 1.4fr 1fr; } }
 .acc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin: 4px 0 12px; }
